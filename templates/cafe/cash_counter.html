@@ -27,12 +27,14 @@
   <article class="panel">
     <p class="eyebrow">{{ cash_period_start.strftime('%d %b %Y') }} to {{ cash_period_end.strftime('%d %b %Y') }}</p>
     <strong>Deposited ₹{{ "%.2f"|format(cash_period_deposited) }}</strong>
-    <span class="muted">Cash received during selected period</span>
+    <span class="muted">Cash received during selected period; opening / retained cash excluded</span>
+    <dl>{% for label, amount in cash_breakdown.deposit.items() %}<div style="display:flex;justify-content:space-between;gap:12px;margin-top:8px"><dt>{{ label }}</dt><dd style="margin:0">₹{{ '%.2f'|format(amount) }}</dd></div>{% endfor %}</dl>
   </article>
   <article class="panel">
     <p class="eyebrow">Selected period</p>
     <strong>Withdrawn ₹{{ "%.2f"|format(cash_period_withdrawn) }}</strong>
-    <span class="muted">Expenses, change, and handovers</span>
+    <span class="muted">Gross cash out; expense change is shown separately under Deposited</span>
+    <dl>{% for label, amount in cash_breakdown.withdrawal.items() %}<div style="display:flex;justify-content:space-between;gap:12px;margin-top:8px"><dt>{{ label }}</dt><dd style="margin:0">₹{{ '%.2f'|format(amount) }}</dd></div>{% endfor %}</dl>
   </article>
 </section>
 

@@ -132,8 +132,36 @@ def day_summary(day):
         groups[label] = round(groups.get(label, 0) + (entry.amount if entry.entry_type == 'deposit' else -entry.amount), 2)
     tender = sum(e.amount for e in entries if e.source_order_id and e.entry_type == 'deposit' and not e.reason.startswith('Payment correction'))
     change = sum(e.amount for e in entries if e.source_order_id and e.entry_type == 'withdrawal' and not e.reason.startswith('Payment correction'))
-    return dict(payments=payments, movements=groups, tender=round(tender, 2), change=round(change, 2),
+    return dict(payments=payments, movements=groups, breakdown=movement_breakdown(entries), tender=round(tender, 2), change=round(change, 2),
                 net_movement=round(sum(e.amount if e.entry_type == 'deposit' else -e.amount for e in entries), 2))
+
+
+def movement_breakdown(entries):
+    """Classify ledger movements once for counter KPIs and frozen daily reports."""
+    result = {
+        'deposit': dict.fromkeys(['Refill', 'Customer Payment Deposit', 'Return from Expenses'], Decimal(0)),
+        'withdrawal': dict.fromkeys(['Cafe Expenses', 'Customer Payment Withdrawal', 'Handover', 'EOD Withdrawal'], Decimal(0)),
+    }
+    for entry in entries:
+        if entry.is_deleted:
+            continue
+        reason = entry.reason or ''
+        if reason.startswith('Cash reconciliation'):
+            label = 'Audited balance adjustments'
+        elif reason.startswith('Payment correction'):
+            label = 'Payment corrections'
+        elif reason == 'Denomination exchange':
+            label = 'Denomination exchange'
+        elif entry.source_order_id or reason in ('Customer Payment', 'Return to Customer'):
+            label = 'Customer Payment Deposit' if entry.entry_type == 'deposit' else 'Customer Payment Withdrawal'
+        elif reason == 'Cafe Expenses':
+            label = 'Return from Expenses' if entry.entry_type == 'deposit' else 'Cafe Expenses'
+        else:
+            label = {'Morning / operating float': 'Refill', 'Handover to Owner': 'Handover',
+                     'End-of-day withdrawal': 'EOD Withdrawal'}.get(reason, 'Other / legacy movements')
+        bucket = result[entry.entry_type]
+        bucket[label] = bucket.get(label, Decimal(0)) + Decimal(str(entry.amount or 0))
+    return {direction: {label: float(amount) for label, amount in rows.items()} for direction, rows in result.items()}
 
 
 def execute(form, actor, key):
@@ -213,10 +241,13 @@ def execute(form, actor, key):
         if action == 'refill' and form.get('new_cash_confirmed') != 'yes':
             raise ValueError('Confirm that this is additional cash physically added, not retained overnight cash or a drawer count. Use Opening count for existing cash.')
         incoming, outgoing = counts(form, 'in_'), counts(form, 'out_')
-        if action == 'refill':
-            outgoing = {}
-        elif action != 'exchange':
-            incoming = {}
+        if action == 'refill' and outgoing:
+            raise ValueError('A refill only adds cash. Use an exchange to change denominations.')
+        if action in ('handover', 'end_withdrawal') and incoming:
+            raise ValueError('Handovers and end-of-day withdrawals only remove cash; incoming counts must be zero.')
+        net_expense = value(outgoing) - value(incoming)
+        if action == 'expense' and net_expense <= 0:
+            raise ValueError('Cash given out must exceed change returned. The difference is the expense amount.')
         if action == 'exchange' and (value(incoming) != value(outgoing) or not value(incoming)):
             raise ValueError('Exchange must give and receive exactly the same non-zero value.')
         if not value(incoming) and not value(outgoing):
@@ -233,7 +264,7 @@ def execute(form, actor, key):
             if purchase_id:
                 purchase = db.session.get(InventoryPurchase, purchase_id)
                 if (not purchase or purchase.payment_status != 'paid' or (purchase.payment_mode or '').lower() != 'cash'
-                        or purchase.funding_source != 'cafe_operations' or money(purchase.total_amount) != value(outgoing)):
+                        or purchase.funding_source != 'cafe_operations' or money(purchase.total_amount) != net_expense):
                     raise ValueError('Purchase must be paid in Cash from cafe operations for exactly this amount.')
                 for old in CashDeskRecord.query.filter_by(kind='expense').all():
                     if json.loads(old.details_json).get('purchase_id') == purchase_id:
@@ -242,7 +273,7 @@ def execute(form, actor, key):
                 expense = db.session.get(InventoryExpenseLog, expense_id)
                 if (not expense or (expense.transaction_mode or '').lower() != 'cash'
                         or expense.funding_source != 'cafe_operations'
-                        or money(expense.amount) != value(outgoing)):
+                        or money(expense.amount) != net_expense):
                     raise ValueError('Linked expense must be a cash expense funded by cafe operations for exactly this amount.')
                 for old in CashDeskRecord.query.filter_by(kind='expense').all():
                     if json.loads(old.details_json).get('expense_id') == expense_id:
@@ -252,7 +283,7 @@ def execute(form, actor, key):
                 if not category:
                     raise ValueError('Select an expense category or link an existing expense ID.')
                 expense = InventoryExpenseLog(entry_date=today(), category_id=category.id,
-                    amount=float(value(outgoing)), transaction_mode='cash', funding_source='cafe_operations',
+                    amount=float(net_expense), transaction_mode='cash', funding_source='cafe_operations',
                     note=reason, created_by_user_id=actor.id)
                 db.session.add(expense)
                 db.session.flush()
@@ -266,7 +297,8 @@ def execute(form, actor, key):
         if incoming:
             ids.append(movement(actor, 'deposit', incoming, label, reason))
         record(action, actor, key, dict(reason=reason, incoming=incoming, outgoing=outgoing,
-                                      entry_ids=ids, expense_id=expense_id, purchase_id=purchase_id))
+                                      entry_ids=ids, expense_id=expense_id, purchase_id=purchase_id,
+                                      net_expense=str(net_expense) if action == 'expense' else None))
         return
     if action == 'request_correction':
         orders = group_orders(int(form.get('order_id') or 0))

@@ -2542,17 +2542,25 @@ def _cash_counter_entries_between(start: date, end: date) -> list[CashCounterEnt
 
 
 def _parse_split_payment_rows():
+    from .cash_desk import money
     rows = []
     drawer_counts = _cash_counter_snapshot().get("counts", {})
     available_counts = {
         key: max(0, int(drawer_counts.get(key, 0) or 0))
         for key in CASH_DENOMINATION_KEYS
     }
-    row_count = int(request.form.get("payment_row_count") or 1)
-    row_count = max(1, min(row_count, 12))
+    try:
+        row_count = int(request.form.get("payment_row_count") or 1)
+    except (ValueError, TypeError):
+        return None, "Invalid payment row count."
+    if not 1 <= row_count <= 12:
+        return None, "Use between 1 and 12 payment rows."
     for idx in range(1, row_count + 1):
         payment_type = (request.form.get(f"payment_type_{idx}") or "").strip()
-        amount = _safe_float(request.form.get(f"payment_amount_{idx}"), 0)
+        try:
+            amount = money(request.form.get(f"payment_amount_{idx}") or 0)
+        except ValueError as exc:
+            return None, str(exc)
         reference = (request.form.get(f"payment_reference_{idx}") or "").strip()
         cash_received_raw = (request.form.get(f"cash_received_denominations_{idx}") or "").strip()
         cash_return_raw = (request.form.get(f"cash_return_denominations_{idx}") or "").strip()
@@ -2560,7 +2568,14 @@ def _parse_split_payment_rows():
             continue
         if not payment_type or amount <= 0:
             return None, "Each payment row must have a method and an amount."
-        row = {"method": payment_type, "amount": round(float(amount), 2), "reference": reference}
+        methods = {"cash": "Cash", "card": "Card", "card tap": "Card Tap", "card dip": "Card Dip", "upi": "UPI", "qr": "QR"}
+        if payment_type.lower() not in methods:
+            return None, "Select Cash, Card or UPI for each payment."
+        payment_type = methods[payment_type.lower()]
+        if payment_type != "Cash" and (cash_received_raw or cash_return_raw):
+            return None, "Cash denominations cannot be recorded against Card or UPI. Verify the payment method."
+        amount = float(amount)
+        row = {"method": payment_type, "amount": amount, "reference": reference}
         if payment_type.lower() == "cash":
             received_counts = _parse_cash_denominations(cash_received_raw)
             return_counts = _parse_cash_denominations(cash_return_raw)
@@ -2571,7 +2586,7 @@ def _parse_split_payment_rows():
             if cash_tendered + 0.001 < amount:
                 return None, "Cash received cannot be lower than the amount being settled."
             expected_change = round(cash_tendered - amount, 2)
-            if abs(change_amount - expected_change) > 0.01:
+            if round(change_amount - expected_change, 2) != 0:
                 return None, f"Cash returned must total ₹{expected_change:.2f}."
             unavailable = [
                 key for key, count in return_counts.items()
@@ -4231,48 +4246,10 @@ def mark_order_paid(order_id):
         db.session.rollback()
         flash('This order is already paid. Use Daily Cash Control to request an audited payment correction.', 'error')
         return redirect(url_for('cash_desk.workspace'))
-    payment_type = request.form.get("payment_type", "").strip() or order.payment_type or "Cash"
-    payment_reference = request.form.get("payment_reference", "").strip() or order.payment_reference
-    _apply_order_tax_breakdown(order, flags=_selected_tax_flags())
-    order.status = "paid"
-    order.paid_at = datetime.utcnow()
-    order.payment_type = payment_type
-    order.payment_reference = payment_reference
-    if payment_type.lower() == "cash" and not was_already_paid:
-        flash("This payment records cash without note/coin counts. It will appear as an unreconciled ledger difference. Use the Cashier table settlement with denominations to track physical cash.", "warning")
-        db.session.add(
-            CashCounterEntry(
-                entry_type="deposit",
-                amount=round(float(order.total_amount or 0), 2),
-                reason=f"Cash received for order #{_format_pickup_number(order)}",
-                source_order_id=order.id,
-                table_id=order.table_id,
-                created_by_user_id=g.current_user.id if g.current_user else None,
-                note=payment_reference or None,
-            )
-        )
-    sms_message = ""
-    if request.form.get("send_receipt_sms"):
-        cc = (request.form.get("country_code") or "+91").strip()
-        mobile = "".join(ch for ch in (request.form.get("mobile") or "") if ch.isdigit())
-        if mobile:
-            msg = _receipt_sms_message(order)
-            ok, sms_resp = _send_receipt_sms(cc, mobile, msg)
-            sms_message = " SMS sent." if ok else f" SMS not sent: {sms_resp}"
-        else:
-            sms_message = " SMS not sent: mobile missing."
-    db.session.commit()
-    _STATS_CACHE.clear()
-    payload = _serialize_order(order)
-    if order.table_id:
-        payload["settlement_access"] = _settlement_access_payload(order)
-    socketio.emit("order_updated", payload, namespace="/kitchen")
-    socketio.emit("order_updated", payload, namespace="/table")
-    flash(f"Order #{_format_pickup_number(order)} marked as paid.{sms_message}", "success")
-    next_url = request.form.get("next", "").strip() or request.args.get("next", "").strip()
-    if next_url:
-        return redirect(next_url)
-    return redirect(url_for("cafe.cashier", table_id=order.table_id))
+    # All payments use the same validated settlement, including tender/change counts.
+    db.session.rollback()
+    flash('Verify the payment method and amount in the Cashier settlement form. Cash requires received and returned denominations.', 'warning')
+    return redirect(url_for('cafe.cashier', table_id=order.table_id, tab='running'))
 
 
 @bp.route("/orders/<int:order_id>/approve", methods=["POST"])
@@ -4452,7 +4429,7 @@ def _clear_table_orders_impl(table_id: int, next_url: str = ""):
     settlement_breakdowns = _settlement_tax_breakdowns(payable_orders, flags=tax_flags)
     selected_total = round(sum(item["grand_total"] for item in settlement_breakdowns), 2)
     split_total = round(sum(float(row["amount"]) for row in split_rows), 2)
-    if abs(split_total - selected_total) > 0.01:
+    if round(split_total - selected_total, 2) != 0:
         flash(f"Payment split total ₹{split_total:.2f} must match selected orders total ₹{selected_total:.2f}.", "error")
         return redirect(next_url or url_for("cafe.cashier", table_id=table.id, tab="running"))
     count = 0
@@ -4850,6 +4827,8 @@ def _render_cash_counter_page(kiosk_mode: bool = False, access_key: str = ""):
     entries = _cash_counter_entries_between(start, end)
     deposited = round(sum(float(entry.amount or 0) for entry in entries if entry.entry_type == "deposit"), 2)
     withdrawn = round(sum(float(entry.amount or 0) for entry in entries if entry.entry_type == "withdrawal"), 2)
+    from .cash_desk import movement_breakdown
+    cash_breakdown = movement_breakdown(entries)
     entry_rows = []
     for entry in entries:
         try:
@@ -4870,6 +4849,7 @@ def _render_cash_counter_page(kiosk_mode: bool = False, access_key: str = ""):
         cash_period=period,
         cash_period_start=start,
         cash_period_end=end,
+        cash_breakdown=cash_breakdown,
         cash_period_deposited=deposited,
         cash_period_withdrawn=withdrawn,
         cash_denominations=[

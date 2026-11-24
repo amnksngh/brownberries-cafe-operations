@@ -235,8 +235,9 @@
       <div id="payment-rows" class="grid">
         <div class="cashier-payment-row grid grid-4" data-row-index="1">
           <label>Payment Method
-            <select name="payment_type_1" class="payment-type-input">
-              <option value="QR" selected>QR</option>
+            <select name="payment_type_1" class="payment-type-input" required>
+              <option value="" selected>Choose payment method</option>
+              <option value="QR">QR / UPI</option>
               <option value="Cash">Cash</option>
               <option value="Card Tap">Card Tap</option>
               <option value="Card Dip">Card Dip</option>
@@ -284,7 +285,8 @@
       <template id="payment-row-template">
         <div class="cashier-payment-row grid grid-4" data-row-index="__INDEX__">
           <label>Payment Method
-            <select name="payment_type___INDEX__" class="payment-type-input">
+            <select name="payment_type___INDEX__" class="payment-type-input" required>
+              <option value="" selected>Choose payment method</option>
               <option value="QR">QR</option>
               <option value="Cash">Cash</option>
               <option value="Card Tap">Card Tap</option>
@@ -756,7 +758,11 @@
       row._cashReturnedCounts = {};
       row.dataset.cashStage = "received";
     }
-    if (!isCash) return;
+    if (!isCash) {
+      row.querySelector('.cash-received-denominations-input').value = '';
+      row.querySelector('.cash-return-denominations-input').value = '';
+      return;
+    }
     syncCashPicker(row);
   }
 

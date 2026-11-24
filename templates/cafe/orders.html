@@ -188,18 +188,7 @@
           </div>
         </form>
         {% elif user_has_any_role(g.current_user, "admin", "manager", "cashier") %}
-        <form method="post" action="{{ url_for('cafe.mark_order_paid', order_id=order.id) }}" class="grid">
-          <label>Type
-            <select name="payment_type">
-              <option {% if order.payment_type == "Cash" %}selected{% endif %}>Cash</option>
-              <option {% if order.payment_type == "QR" %}selected{% endif %}>QR</option>
-              <option {% if order.payment_type == "Card Tap" %}selected{% endif %}>Card Tap</option>
-              <option {% if order.payment_type == "Card Dip" %}selected{% endif %}>Card Dip</option>
-            </select>
-          </label>
-          <label>Ref <input name="payment_reference" value="{{ order.payment_reference or '' }}" /></label>
-          <button type="submit">Mark Paid</button>
-        </form>
+        <a class="button-link" href="{{ url_for('cafe.cashier', table_id=order.table_id, tab='running') }}">Verify payment &amp; settle at Cashier</a>
         {% else %}
         -
         {% endif %}

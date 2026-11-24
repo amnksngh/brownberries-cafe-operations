@@ -66,6 +66,68 @@ class CashDeskTests(unittest.TestCase):
         db.session.rollback()
         self.assertEqual(CashCounterEntry.query.count(), before)
 
+    def test_expense_change_books_net_and_breakdown_matches_gross(self):
+        self.act('open', count_note_500='4')
+        self.act('refill', in_note_500='1')
+        self.act('expense', out_note_500='1', in_note_100='1', in_note_20='1', category_id=str(self.category.id))
+        self.assertEqual(InventoryExpenseLog.query.one().amount, 380)
+        self.assertEqual(desk.snapshot()['tracked_cash'], 120)
+        self.assertEqual(desk.snapshot()['unallocated'], 0)
+        breakdown = desk.day_summary(desk.today())['breakdown']
+        self.assertEqual(breakdown['deposit']['Refill'], 500)
+        self.assertEqual(breakdown['deposit']['Return from Expenses'], 120)
+        self.assertEqual(breakdown['withdrawal']['Cafe Expenses'], 500)
+        self.assertEqual(sum(breakdown['deposit'].values())-sum(breakdown['withdrawal'].values()), 120)
+
+    def test_reject_wrong_direction_and_nonpositive_expense(self):
+        self.act('refill', in_note_100='5')
+        before = desk.snapshot()
+        for action, data in [('handover', {'out_note_100':'1','in_note_50':'1'}),
+                             ('end_withdrawal', {'in_note_100':'1'}),
+                             ('refill', {'out_note_100':'1'}),
+                             ('expense', {'out_note_100':'1','in_note_100':'1'}),
+                             ('expense', {'out_note_100':'1','in_note_500':'1'})]:
+            with self.subTest(action=action, data=data):
+                with self.assertRaises(ValueError): self.act(action, **data)
+                db.session.rollback()
+                self.assertEqual(desk.snapshot(), before)
+
+    def test_linked_expense_uses_net_without_double_booking(self):
+        self.act('refill', in_note_500='1')
+        expense = InventoryExpenseLog(entry_date=desk.today(), category_id=self.category.id,
+            amount=380, transaction_mode='cash', funding_source='cafe_operations', created_by_user_id=self.cashier.id)
+        db.session.add(expense); db.session.commit()
+        self.act('expense', out_note_500='1', in_note_100='1', in_note_20='1', expense_id=str(expense.id))
+        self.assertEqual(InventoryExpenseLog.query.count(), 1)
+        with self.assertRaises(ValueError):
+            self.act('expense', out_note_100='1', expense_id=str(expense.id))
+        db.session.rollback()
+
+    def test_settlement_parser_rejects_invalid_methods_and_amounts(self):
+        from app.cafe import _parse_split_payment_rows
+        for method, amount, cash in [('', '100',''), ('Cheque','100',''), ('Cash','nan','100'),
+                                    ('Cash','99.99','100'), ('Cash','100',''), ('UPI','100','100')]:
+            with self.subTest(method=method, amount=amount):
+                with self.app.test_request_context(method='POST', data=dict(payment_type_1=method,
+                    payment_amount_1=amount, cash_received_denominations_1=cash)):
+                    rows, error = _parse_split_payment_rows()
+                    self.assertIsNone(rows); self.assertTrue(error)
+        with self.app.test_request_context(method='POST', data=dict(payment_type_1='Cash',
+            payment_amount_1='380', cash_received_denominations_1='500,100,20', cash_return_denominations_1='100,100,20,20')):
+            rows, error = _parse_split_payment_rows()
+            self.assertTrue(error)  # Change requires denominations actually available.
+
+    def test_breakdowns_include_customer_and_adjustments_without_hiding_totals(self):
+        order = self.order('Cash')
+        desk.movement(self.cashier,'deposit',{'note_500':1},'Customer Payment','',order)
+        desk.movement(self.cashier,'withdrawal',{'note_100':4},'Return to Customer','',order)
+        desk.movement(self.admin,'withdrawal',{},'Cash reconciliation — ledger adjustment','',amount=10)
+        db.session.commit()
+        result = desk.movement_breakdown(CashCounterEntry.query.all())
+        self.assertEqual(result['deposit']['Customer Payment Deposit'],500)
+        self.assertEqual(result['withdrawal']['Customer Payment Withdrawal'],400)
+        self.assertEqual(result['withdrawal']['Audited balance adjustments'],10)
+
     def test_duplicate_open_close_blocked(self):
         self.act('open')
         with self.assertRaises(ValueError): self.act('open')
@@ -277,12 +339,37 @@ class CashDeskRouteTests(unittest.TestCase):
                 entry = CashCounterEntry(entry_type='deposit', amount=100, reason='Customer Payment',
                     denominations_json='{"note_100":1}', source_order_id=order.id)
                 db.session.add(entry); db.session.commit()
-                oid, eid = order.id, entry.id
+                oid, eid, tid = order.id, entry.id, table.id
             # The old paid endpoint cannot bypass correction approval.
             response = client.post(f'/cafe/orders/{oid}/mark-paid', data={'payment_type':'UPI'})
             self.assertEqual(response.status_code, 302)
             with app.app_context():
                 self.assertEqual(db.session.get(CafeOrder, oid).payment_type, 'Cash')
+                unpaid = CafeOrder(table_id=tid, ordered_by_user_id=uid, status='open', total_amount=100)
+                db.session.add(unpaid); db.session.commit(); unpaid_id=unpaid.id
+                before_entries=CashCounterEntry.query.count()
+            for method in ('', 'Cash', 'UPI', 'Unknown'):
+                response=client.post(f'/cafe/orders/{unpaid_id}/mark-paid', data={'payment_type':method})
+                self.assertEqual(response.status_code, 302)
+                self.assertIn('/cafe/cashier', response.headers['Location'])
+                with app.app_context():
+                    self.assertEqual(db.session.get(CafeOrder, unpaid_id).status, 'open')
+                    self.assertEqual(CashCounterEntry.query.count(), before_entries)
+            # The shared settlement writes tender and change exactly once.
+            from unittest.mock import patch
+            payment=dict(order_ids=str(unpaid_id), payment_type_1='Cash', payment_amount_1='100',
+                cash_received_denominations_1='200', cash_return_denominations_1='100')
+            with patch('app.cafe._settlement_tax_breakdowns', return_value=[dict(
+                grand_total=100, service_tax_amount=0, gst_amount=0, cst_amount=0)]):
+                self.assertEqual(client.post(f'/cafe/tables/{tid}/clear-orders', data=payment).status_code,302)
+            with app.app_context():
+                self.assertEqual(db.session.get(CafeOrder,unpaid_id).status,'paid')
+                self.assertEqual(CashCounterEntry.query.count(),before_entries+2)
+                self.assertEqual(desk.snapshot()['unallocated'],0)
+                self.assertEqual(desk.snapshot()['counts']['note_200'],1)
+                self.assertEqual(desk.snapshot()['counts']['note_100'],2)
+            client.post(f'/cafe/tables/{tid}/clear-orders', data=payment)
+            with app.app_context(): self.assertEqual(CashCounterEntry.query.count(),before_entries+2)
             # Existing counter now has CSRF; settlement entries cannot be deleted.
             counter = client.get('/cafe/cash-counter')
             self.assertEqual(counter.status_code, 200)
