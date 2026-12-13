@@ -51,6 +51,8 @@ def compact_image(ticket, attempt=1):
     hindi = ticket.get('hindi_enabled', True)
     width, margin = 576, 24
     rows = [(ticket['print_label'], True, False)]
+    if ticket.get('order_id'):
+        rows.append((f"Order #{ticket['order_id']}", True, False))
     if attempt > 1:
         rows.append(('REPRINT', True, False))
     rows.append((f'{ticket.get("table", "")} | {ticket["print_time"]}', True, False))
@@ -62,7 +64,7 @@ def compact_image(ticket, attempt=1):
         if item.get('parcel'):
             name += ' (पैक)' if hindi else ' (Parcel)'
         rows.append((f'{name} × {item["current"]}', False, item.get('cancelled', False)))
-        if ticket['print_label'] != 'NEW ORDER':
+        if 'previous' in item:
             rows.append((f'पहले {item["previous"]} → अब {item["current"]}' if hindi else f'Previous {item["previous"]} → Now {item["current"]}', False, False))
     reason = ticket.get('reason_hindi') if hindi else ticket.get('reason')
     if reason:
@@ -76,6 +78,7 @@ def compact_image(ticket, attempt=1):
         for hindi in (False, True):
             family = 'Nirmala UI' if hindi else os.environ.get('BROWNBERRIES_KOT_FONT', 'Arial')
             fonts[hindi] = dc.font(family)
+        bold = dc.font("Arial",700)
         measured=[]
         total=8
         for row in rows:
@@ -83,13 +86,14 @@ def compact_image(ticket, attempt=1):
                 measured.append((None,24)); total+=24; continue
             text,centered,strike=row
             hindi=any('\u0900' <= c <= '\u097f' for c in text)
-            dc.SelectObject(fonts[hindi])
+            font = bold if centered and text.startswith("Order #") else fonts[hindi]
+            dc.SelectObject(font)
             rect=wintypes.RECT(margin,0,width-margin,0)
             flags=win32con.DT_WORDBREAK | win32con.DT_NOPREFIX | (win32con.DT_CENTER if centered else win32con.DT_LEFT)
             height=draw_text(dc.GetSafeHdc(),clean(text),-1,ctypes.byref(rect),flags|win32con.DT_CALCRECT)
             if height <= 0:
                 raise RuntimeError('Windows could not measure the KOT text.')
-            measured.append(((clean(text),fonts[hindi],flags,strike),height+8));total+=height+8
+            measured.append(((clean(text),font,flags,strike),height+8));total+=height+8
         dc.bitmap(width,total)
         dc.FillSolidRect((0,0,width,total),0xffffff)
         dc.SetTextColor(0);dc.SetBkMode(win32con.TRANSPARENT)
@@ -261,7 +265,7 @@ def main():
                 conn.execute('UPDATE jobs SET ack=1 WHERE server=? AND id=?', (base,jid))
                 conn.commit()
             installed = ['SIMULATED KOT PRINTER'] if args.simulate else printers()
-            poll_result = api('/api/kot-station/poll', dict(printers=installed, protocol=3))
+            poll_result = api('/api/kot-station/poll', dict(printers=installed, protocol=3, order_header=True))
             if poll_result.get('upgrade_required'):
                 report('Agent upgrade required; no job claimed.')
             job = poll_result.get('job')

@@ -1,4 +1,4 @@
-"""Table-wide kitchen quantities used by the compact print protocol."""
+"""Order-specific kitchen quantities used by the compact print protocol."""
 from datetime import datetime
 from .extensions import db
 from .models import CafeOrder, CafeKitchenTicket
@@ -34,7 +34,10 @@ def table_state(order):
         ids.append(order.id)
     has_ticket = bool(ids and CafeKitchenTicket.query.filter(CafeKitchenTicket.order_id.in_(ids)).first())
     totals = {}
+    # Table history determines the heading only. Never combine guests' quantities.
     for row in orders:
+        if row.id != order.id:
+            continue
         for line in row.order_items:
             item = line.menu_item
             if not item or line.approval_status != 'approved' or not _include_in_kot(item):
@@ -71,7 +74,7 @@ def compact_payload(order, before, reason='', event='approval'):
         label = 'MODIFIED'
     else:
         label = 'RUNNING ORDER' if before['has_ticket'] else 'NEW ORDER'
-    return dict(print_label=label, print_time=_format_ist(datetime.utcnow(), '%I:%M:%S %p'),
+    return dict(print_label=label, print_time=_format_ist(order.created_at or datetime.utcnow(), '%I:%M:%S %p'),
         table_items=lines, hindi_enabled=hindi,
         reason_hindi=HINDI_REASONS.get(reason, 'ऑर्डर में बदलाव' if reason else '') if hindi else '',
         reason=reason, protocol=3)

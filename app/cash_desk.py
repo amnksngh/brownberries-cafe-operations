@@ -100,6 +100,8 @@ def group_orders(order_id):
     order = db.session.get(CafeOrder, order_id)
     if not order or order.status != 'paid':
         raise ValueError('Choose a settled order.')
+    if order.payment_type == 'Swiggy':
+        raise ValueError('Swiggy payments cannot be converted to drawer cash.')
     if order.settlement_group_id:
         return CafeOrder.query.filter_by(settlement_group_id=order.settlement_group_id).order_by(CafeOrder.id).all()
     # Old split rows cannot safely identify a shared settlement.

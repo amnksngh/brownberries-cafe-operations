@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="panel">
+<a href="{{ url_for('cafe.cashier') }}">Back to Cashier</a>
+<h2>Swiggy orders</h2>
+<p>Latest 100 orders. Print to the cashier receipt printer. Sales appear in Statistics on delivery. Platform payouts and commissions are separate.</p>
+{% for row in rows %}
+<article class="panel">
+<h3>Swiggy #{{ row.external_id }}</h3>
+<p>{{ row.stage|replace('_',' ')|title }} &middot; &#8377;{{ '%.2f'|format(row.order.total_amount) }}</p>
+{% if row.stage != 'cancelled' %}<a class="button-link" target="_blank" rel="noopener" href="{{ url_for('cafe.swiggy_receipt', external_id=row.external_id, format='thermal', print=1) }}">Print receipt</a>{% endif %}
+</article>
+{% else %}<p>No Swiggy orders received.</p>{% endfor %}
+</section>
+{% endblock %}

@@ -1,0 +1,7 @@
+{
+ "manifest_version":3,"name":"Brownberries • Swiggy reader","version":"0.1.0",
+ "permissions":["storage"],"host_permissions":["http://127.0.0.1/*"],
+ "background":{"service_worker":"worker.js"},
+ "action":{"default_popup":"popup.html"},
+ "content_scripts":[{"matches":["https://partner.swiggy.com/food/*"],"js":["parser.js","reader.js"]}]
+}

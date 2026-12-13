@@ -159,11 +159,10 @@ then save. Cancelled rows remain in the database with their original quantities;
 an audit record stores before/after snapshots and the acting staff account (or
 an authorized reception kiosk context). A stale form must be refreshed before saving.
 
-- The first kitchen ticket for an unsettled table is NEW ORDER; subsequent
-  tickets are RUNNING (MODIFIED), or RUNNING (CANCELLED) when the affected items
-  have no remaining quantity. Identical item/variety/parcel combinations are summed
-  across the table's unpaid orders. For example, 2 cups then 3 more prints 2 → 5;
-  cancelling one from the first order prints 5 → 4. Settlement starts a new cycle.
+- Each ticket shows its order number, table and original order time in IST.
+  Two cups on one order and three on another print as 0 to 2 and 0 to 3.
+  Reducing the first to one prints 2 to 1. Zero cancels that line.
+  Place additional quantities on a new order. Approved quantities cannot increase.
 - Hindi names are optional in Menu Management. Blank names fall back to English.
   Dropdown reasons print in Hindi. Varieties remain as configured in the menu.
 - Water, barista items, plain ice cream, and direct-resale items produce no KOT.
@@ -181,7 +180,7 @@ an authorized reception kiosk context). A stale form must be refreshed before sa
 ### Upgrade order and physical print test
 
 The server accepts existing protocol 2 agents using their previous English layout.
-To enable Hindi and table totals on paper, update the kitchen PC:
+To enable Hindi and bold order numbers on paper, update the kitchen PC:
 
 1. Stop the scheduled task (or press Ctrl+C in the manually running agent).
 2. Copy **both** `kitchen_print_agent.py` and `kot_windows_raster.py` from this
@@ -235,4 +234,4 @@ Labels: NEW ORDER for the first KOT after settlement; RUNNING ORDER for a new
 order ID on an unsettled table; MODIFIED for changes/additions to an already
 printed order ID; CANCELLED when no kitchen items remain in the edited order ID,
 even when another order on that table still has kitchen items. Previous/Now counts
-continue to be cumulative for the table, with varieties and parcel items separate.
+apply only to the printed order ID, with varieties and parcel items separate.

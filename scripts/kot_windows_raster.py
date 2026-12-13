@@ -24,8 +24,8 @@ class DrawingSurface:
         self.dc=self.gdi.CreateCompatibleDC(None)
         if not self.dc:raise c.WinError(c.get_last_error())
         self.objects=[]
-    def font(self,family):
-        handle=self.gdi.CreateFontW(-28,0,0,0,500,0,0,0,1,0,0,4,0,family)
+    def font(self,family,weight=500):
+        handle=self.gdi.CreateFontW(-28,0,0,0,weight,0,0,0,1,0,0,4,0,family)
         if not handle:raise c.WinError(c.get_last_error())
         self.objects.append(handle);return handle
     def SelectObject(self,obj):self.gdi.SelectObject(self.dc,obj)

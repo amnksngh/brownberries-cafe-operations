@@ -23,28 +23,34 @@ class KotChangesTests(KitchenPrintQueueTests):
         with self.app.app_context():
             return json.loads(CafeKitchenTicket.query.order_by(CafeKitchenTicket.id.desc()).first().contents_json)
 
-    def test_claimed_add_delta_and_duplicate_submit(self):
-        self.enqueue(self.ticket());self.poll()
-        data=self.form({self.ids[0]:3})
-        self.assertEqual(self.edit(data).status_code,302)
-        ticket=self.latest()
-        self.assertEqual(ticket['items'][0]['action'],'ADD')
-        self.assertEqual(ticket['items'][0]['quantity'],2)
-        self.assertEqual(ticket['items'][0]['current'],3)
+    def test_approved_increase_rejected_atomically(self):
+        from app.models import User
+        self.ticket()
+        with self.app.app_context():
+            db.session.get(User,self.uid).role='cashier'
+            db.session.commit()
+        data=self.form({self.ids[0]:0,self.ids[1]:3})
         self.edit(data)
-        with self.app.app_context():self.assertEqual(KotOrderEdit.query.count(),1)
-        self.assertTrue(self.client.post('/api/kot-station/poll', json={'printers':['Kitchen Printer'],'protocol':1}, headers={'Authorization':'Bearer agent-secret'}).json['upgrade_required'])
-        job=self.client.post('/api/kot-station/poll',json={'printers':['Kitchen Printer'],'protocol':3},headers={'Authorization':'Bearer agent-secret'}).json['job']
-        self.assertEqual(job['ticket']['kind'],'ORDER CHANGE')
+        with self.app.app_context():
+            self.assertEqual(KotOrderEdit.query.count(),0)
+            self.assertEqual(KotPrintJob.query.count(),1)
+            self.assertEqual(db.session.get(CafeOrderItem,self.ids[0]).approval_status,'approved')
+            self.assertEqual(db.session.get(CafeOrderItem,self.ids[1]).quantity,2)
+        data=self.form({self.ids[1]:1})
+        self.edit(data)
+        self.edit(data)
+        with self.app.app_context():
+            self.assertEqual(KotOrderEdit.query.count(),1)
+            self.assertEqual(KotPrintJob.query.count(),2)
 
     def test_unclaimed_tickets_preserve_table_count_sequence(self):
         token=self.ticket();self.enqueue(token)
-        self.edit(self.form({self.ids[0]:4}))
+        self.edit(self.form({self.ids[1]:1}))
         with self.app.app_context():
             self.assertEqual(KotPrintJob.query.order_by(KotPrintJob.id).first().status,'queued')
         self.assertEqual(self.client.get('/cafe/kot/'+token).status_code,200)
         item=self.latest()['table_items'][0]
-        self.assertEqual((item['previous'],item['current']),(1,4))
+        self.assertEqual((item['previous'],item['current']),(2,1))
 
     def test_reduce_cancel_preserved_and_acknowledged(self):
         self.enqueue(self.ticket());self.poll()
@@ -65,7 +71,7 @@ class KotChangesTests(KitchenPrintQueueTests):
         with self.app.app_context():
             db.session.get(MenuItem,self.mid).name='Water';db.session.commit()
         self.approve(self.ids)
-        data=self.form({self.ids[0]:3});data['change_reason']=''
+        data=self.form({self.ids[1]:1});data['change_reason']=''
         self.edit(data)
         with self.app.app_context():self.assertEqual(db.session.get(CafeOrderItem,self.ids[0]).quantity,1)
         data['change_reason']='Water quantity';self.edit(data)
@@ -86,11 +92,11 @@ class KotChangesTests(KitchenPrintQueueTests):
     def test_sequential_changes_remain_actionable(self):
         from app.kot_printing import pending_changes
         self.enqueue(self.ticket())
-        self.edit(self.form({self.ids[0]:4}))
-        self.edit(self.form({self.ids[0]:2}))
+        self.edit(self.form({self.ids[1]:1}))
+        self.edit(self.form({self.ids[1]:0}))
         with self.app.app_context():self.assertEqual(pending_changes().count(),2)
         item=self.latest()['table_items'][0]
-        self.assertEqual((item['previous'],item['current']),(4,2))
+        self.assertEqual((item['previous'],item['current']),(1,0))
 
     def test_staff_table_order_approval_edit_and_cashier_sync(self):
         from app.models import User
@@ -105,38 +111,38 @@ class KotChangesTests(KitchenPrintQueueTests):
         self.approve(self.ids)
         with self.app.app_context():self.assertEqual(KotPrintJob.query.count(),1)
         self.poll()
-        self.edit(self.form({self.ids[0]:3}))
+        self.edit(self.form({self.ids[1]:1}))
         with self.app.app_context():
-            self.assertEqual(db.session.get(CafeOrderItem,self.ids[0]).quantity,3)
+            self.assertEqual(db.session.get(CafeOrderItem,self.ids[1]).quantity,1)
             self.assertEqual(KotPrintJob.query.count(),2)
             db.session.get(User,self.uid).role='cashier';db.session.commit()
         page=self.client.get(f'/cafe/cashier?table_id={table_id}')
         self.assertEqual(page.status_code,200)
-        self.assertIn(f'name="qty_{self.ids[0]}" value="3"'.encode(),page.data)
+        self.assertIn(f'name="qty_{self.ids[1]}" value="1"'.encode(),page.data)
 
     def test_dropdown_reason_validation_and_preparation_guard(self):
         self.approve(self.ids)
-        data=self.form({self.ids[0]:3});data.pop('change_reason')
+        data=self.form({self.ids[1]:1});data.pop('change_reason')
         data['change_reason_code']='invalid'
         self.edit(data)
         with self.app.app_context():
             self.assertEqual(db.session.get(CafeOrderItem,self.ids[0]).quantity,1)
-            db.session.get(CafeOrderItem,self.ids[0]).prep_status='preparing';db.session.commit()
+            db.session.get(CafeOrderItem,self.ids[1]).prep_status='preparing';db.session.commit()
         data['change_reason_code']='change_before_preparation';self.edit(data)
         with self.app.app_context():self.assertEqual(db.session.get(CafeOrderItem,self.ids[0]).quantity,1)
         data['change_reason_code']='more';self.edit(data)
         with self.app.app_context():
             self.assertEqual(KotOrderEdit.query.one().reason,'Customer wants more!')
-            self.assertEqual(db.session.get(CafeOrderItem,self.ids[0]).quantity,3)
+            self.assertEqual(db.session.get(CafeOrderItem,self.ids[1]).quantity,1)
 
-    def test_table_totals_across_orders_and_settlement_reset(self):
+    def test_isolated_totals_across_orders_and_settlement_reset(self):
         from app.kot_table import table_state
         from datetime import datetime
         with self.app.app_context():
             from app.kot_printing import KotPrintStation
             db.session.get(KotPrintStation,1).hindi_enabled=True
             item=db.session.get(MenuItem,self.mid);item.hindi_name='चाय'
-            # Same variety merges into one table total.
+            # Identical variants on separate orders must remain independent.
             for line in CafeOrderItem.query.all():line.size_label='Regular'
             db.session.get(CafeOrderItem,self.ids[0]).quantity=2
             db.session.commit()
@@ -150,16 +156,16 @@ class KotChangesTests(KitchenPrintQueueTests):
             line=CafeOrderItem(order_id=second.id,menu_item_id=self.mid,quantity=3,unit_price=100,approval_status='pending',size_label='Regular')
             db.session.add(line);db.session.commit();sid=second.id;lid=line.id
         self.client.post(f'/cafe/orders/{sid}/approve',data={'pending_item_ids':[str(lid)],'decision':'approve'})
-        self.assertEqual((self.latest()['table_items'][0]['previous'],self.latest()['table_items'][0]['current']),(2,5))
+        self.assertEqual((self.latest()['table_items'][0]['previous'],self.latest()['table_items'][0]['current']),(0,3))
         self.assertEqual(self.latest()['print_label'],'RUNNING ORDER')
         self.edit(self.form({self.ids[0]:1}))
         item=self.latest()['table_items'][0]
-        self.assertEqual((item['previous'],item['current']),(5,4))
+        self.assertEqual((item['previous'],item['current']),(2,1))
         self.assertEqual(item['hindi_name'],'चाय')
         self.assertEqual(self.latest()['print_label'],'MODIFIED')
         self.edit(self.form({self.ids[0]:0,self.ids[1]:0}))
         self.assertEqual(self.latest()['print_label'],'CANCELLED')
-        self.assertEqual(self.latest()['table_items'][0]['current'],3)
+        self.assertEqual(self.latest()['table_items'][0]['current'],0)
         with self.app.app_context():
             for order in CafeOrder.query.all():order.status='paid';order.paid_at=datetime.utcnow()
             db.session.commit()
@@ -176,7 +182,7 @@ class KotChangesTests(KitchenPrintQueueTests):
         token=self.ticket()
         self.assertFalse(self.latest()['hindi_enabled'])
         self.assertEqual(self.latest()['table_items'][0]['hindi_name'],'')
-        data=self.form({self.ids[0]:3});data['change_reason']='Customer wants more!'
+        data=self.form({self.ids[1]:1});data['change_reason']='Customer wants more!'
         self.edit(data)
         payload=self.latest()
         self.assertEqual(payload['print_label'],'MODIFIED')

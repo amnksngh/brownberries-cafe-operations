@@ -4400,6 +4400,8 @@ def _clear_table_orders_impl(table_id: int, next_url: str = ""):
     if blocked:
         return blocked
     table = CafeTable.query.get_or_404(table_id)
+    if table.metadata_note == 'internal:swiggy':
+        return Response('Swiggy orders settle through the marketplace.',409)
     day_start, day_end = _current_ist_day_bounds()
     split_rows, split_error = _parse_split_payment_rows()
     if split_error:
@@ -4529,6 +4531,8 @@ def _move_table_orders_impl(table_id: int, next_url: str = ""):
     if blocked:
         return blocked
     source_table = CafeTable.query.get_or_404(table_id)
+    if source_table.metadata_note == 'internal:swiggy':
+        return Response('Cannot move marketplace orders.',409)
     target_table_id = request.form.get("target_table_id", type=int)
     selected_order_ids = {
         int(value) for value in request.form.getlist("order_ids") if str(value).isdigit()
@@ -5200,6 +5204,30 @@ def _render_rating_card(order_id):
             'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}
 
 
+@bp.post('/swiggy/import')
+def swiggy_import():
+    from .swiggy import import_visible
+    return import_visible()
+
+
+@bp.route('/swiggy')
+@roles_required('admin','manager','cashier')
+def swiggy_orders():
+    from .swiggy import SwiggyOrder
+    rows = SwiggyOrder.query.options(joinedload(SwiggyOrder.order)).order_by(SwiggyOrder.order_id.desc()).limit(100).all()
+    return render_template('cafe/swiggy.html', rows=rows)
+
+
+@bp.route('/swiggy/<external_id>/receipt')
+@roles_required('admin','manager','cashier')
+def swiggy_receipt(external_id):
+    from .swiggy import SwiggyOrder
+    row = SwiggyOrder.query.get_or_404(external_id)
+    if row.stage == 'cancelled':
+        return Response('Cancelled order',409)
+    return _render_public_receipt([row.order], is_preview=False)
+
+
 @bp.route("/receipt/<int:order_id>")
 def public_receipt(order_id):
     order = CafeOrder.query.options(
@@ -5218,6 +5246,12 @@ def public_receipt(order_id):
 
 def _render_public_receipt(receipt_orders: list[CafeOrder], *, is_preview: bool):
     primary_order = receipt_orders[0]
+    swiggy_bill = None
+    if primary_order.payment_type == 'Swiggy':
+        from .swiggy import SwiggyBill
+        bill = db.session.get(SwiggyBill,primary_order.id)
+        if bill:
+            swiggy_bill = {k:float(v) for k,v in json.loads(bill.details).items()}
     payment_breakdown = [] if is_preview else _payment_breakdown_rows(primary_order)
     subtotal = round(
         sum(
@@ -5269,6 +5303,7 @@ def _render_public_receipt(receipt_orders: list[CafeOrder], *, is_preview: bool)
         order=primary_order,
         receipt_orders=receipt_orders,
         receipt_lines=receipt_lines,
+        swiggy_bill=swiggy_bill,
         payment_breakdown=payment_breakdown,
         subtotal=subtotal,
         packaging_charge=packaging_charge,
@@ -5465,6 +5500,8 @@ def _edit_order_items_impl(order_id: int, next_url: str = ""):
     if order.status in ['paid', 'cancelled']:
         flash('Paid/cancelled orders cannot be edited.', 'error')
         return redirect(destination)
+    if order.payment_type == 'Swiggy':
+        return Response('Update this order through Swiggy.',409)
     if request.form.get('edit_version') != edit_version(order):
         flash('Order changed on another screen. Refresh and review quantities before saving.', 'error')
         return redirect(destination)
@@ -5486,6 +5523,10 @@ def _edit_order_items_impl(order_id: int, next_url: str = ""):
             flash('Quantities must be whole numbers from 0 to 999.', 'error')
             return redirect(destination)
         qty = int(raw)
+        if oi.approval_status == 'approved' and qty > oi.quantity:
+            db.session.rollback()
+            flash('Approved quantities can only decrease. Place additional items in a new order for this table.', 'error')
+            return redirect(destination)
         changed = (qty != oi.quantity or '1' not in request.form.getlist(f'keep_{oi.id}')
                    or bool(request.form.get(f'is_parcel_{oi.id}')) != bool(oi.is_parcel))
         if changed and reason_code == 'change_before_preparation' and oi.approval_status == 'approved' and oi.prep_status not in (None, 'pending', 'queued'):
@@ -10248,6 +10289,8 @@ def _build_stats_payload(filters, use_cache=True):
             matched_subtotal = round(sum(float(oi.unit_price or 0) * int(oi.quantity or 0) for oi, _categories, _station_slug in matched_items), 2)
             extra = float(order.packaging_charge or 0) + float(order.delivery_charge or 0)
             ratio = (matched_subtotal / all_line_subtotal) if all_line_subtotal > 0 else 1.0
+            if order.payment_type == 'Swiggy':
+                extra = order.total_amount - all_line_subtotal - float(order.gst_amount or 0)
             matched_total = round(matched_subtotal + (extra * ratio), 2)
             filtered.append(
                 {

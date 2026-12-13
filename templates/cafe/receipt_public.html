@@ -280,6 +280,7 @@
       {% endif %}
 
       <section class="receipt-meta">
+        {% if order.payment_type == 'Swiggy' %}<div><strong>Swiggy #{{ order.payment_reference }}</strong></div>{% if order.status != 'paid' %}<div>Order copy / payment pending</div>{% endif %}{% endif %}
         <div><strong>Order IDs</strong>{% for settled_order in receipt_orders %}#{{ settled_order.daily_sequence or settled_order.id }}{% if not loop.last %}, {% endif %}{% endfor %}</div>
         <div><strong>Internal Refs</strong>{% for settled_order in receipt_orders %}{{ settled_order.display_code or settled_order.id }}{% if not loop.last %}, {% endif %}{% endfor %}</div>
         <div><strong>Table</strong>{{ "For Delivery" if order.is_delivery else (order.table.name if order.table else "-") }}</div>
@@ -347,6 +348,11 @@
         {% endif %}
         {% if service_tax_amount %}
         <div class="totals-row"><span>Service Charge</span><strong>₹{{ "%.2f"|format(service_tax_amount) }}</strong></div>
+        {% endif %}
+        {% if swiggy_bill %}
+        {% for field,label in [('discount','Discount'),('restaurant_tax','Restaurant GST'),('platform_tax','Swiggy GST')] %}
+        <div class="totals-row"><span>{{ label }}</span><strong>{{ '-' if field=='discount' else '' }}&#8377;{{ '%.2f'|format(swiggy_bill[field]) }}</strong></div>
+        {% endfor %}
         {% endif %}
         <div class="totals-row grand"><span>Total</span><strong>₹{{ "%.2f"|format(settlement_total or 0) }}</strong></div>
       </section>

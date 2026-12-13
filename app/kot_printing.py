@@ -223,6 +223,9 @@ def poll():
             # Preserve existing English printing while the kitchen PC is upgraded.
             required = 2 if any(x.get('action') for x in payload['items']) else 1
             payload['protocol'] = required
+        if required == 3 and not data.get('order_header') and payload.get('order_id'):
+            # Installed protocol 3 agents print the label and table verbatim.
+            payload['print_label'] += ' | #' + str(payload['order_id'])
         if required > agent_protocol:
             db.session.commit()
             return jsonify(job=None, upgrade_required=True)

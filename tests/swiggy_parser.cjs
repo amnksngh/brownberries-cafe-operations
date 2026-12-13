@@ -1,0 +1,10 @@
+const parse=require('../swiggy-extension/parser.js');
+const assert=require('node:assert/strict');
+const rows=[['Burger + Cold Coffee (250 mL)','X 1','₹ 261.9'],['Mushroom Duplex','X 1','₹ 280']];
+const card={innerText:'#99999999999 4105 PREPARING 2 item(s) for ₹579.00 Amount To Be Collected ₹ 0 Bill Sub Total: ₹541.90 Packing Charges: ₹9.96 Discount: ₹0.00 Service Charges: ₹0.00 Rx Payable GST: ₹13.14 Swiggy Payable GST: ₹14.00',querySelectorAll:()=>rows.map(row=>({querySelectorAll:()=>row.map(innerText=>({innerText}))}))};
+const result=parse(card);
+assert.equal(result.external_id,'999999999994105');
+assert.equal(result.bill.total,'579.00');
+assert.equal(result.lines.length,2);
+assert.equal(parse({...card,innerText:card.innerText.replace('PREPARING','NEW')}),undefined);
+console.log(JSON.stringify(result));

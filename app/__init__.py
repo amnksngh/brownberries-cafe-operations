@@ -626,6 +626,8 @@ def create_app(*, instance_path=None, initialize_legacy_leaves=True):
         from . import performance  # versioned scorecards and reviews; no payroll writes
         from . import leave_opening  # snapshot storage only; never captures on startup
         from . import staff_operations
+        from . import swiggy
+        swiggy.register_preview(app)
         from . import kot_printing
         db.create_all()
         _ensure_sqlite_schema_columns()

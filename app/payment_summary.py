@@ -3,7 +3,7 @@ import json
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_UP
 
 METHODS = (("cash", "Cash"), ("card", "Card"), ("upi", "UPI"),
-           ("other", "Other"), ("unknown", "Not recorded"))
+           ("swiggy", "Swiggy sales"), ("other", "Other"), ("unknown", "Not recorded"))
 
 
 def _number(value):
@@ -16,6 +16,8 @@ def _number(value):
 
 def _method(value):
     value = " ".join(str(value or "").lower().split())
+    if value == "swiggy":
+        return "swiggy"
     if value == "cash":
         return "cash"
     if value in {"card", "card tap", "card dip", "credit card", "debit card"}:
