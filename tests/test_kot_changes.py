@@ -83,7 +83,7 @@ class KotChangesTests(KitchenPrintQueueTests):
         ticket=dict(kind='ORDER CHANGE',protocol=2,items=[dict(name='Paneer Tikka Sandwich',quantity=2,previous=3,current=1,action='REDUCE BY',size='Regular')])
         payload=render(ticket)
         self.assertIn(b'REDUCE BY: 2',payload)
-        self.assertIn(b'NEW TOTAL: 1',payload)
+        self.assertNotIn(b'NEW TOTAL',payload)
         self.assertIn(b'\x1dL\x18\x00',payload)
         self.assertIn(b'\x1dW\x10\x02',payload)
         self.assertIn(b'\x1d!\x01',payload)
@@ -192,7 +192,7 @@ class KotChangesTests(KitchenPrintQueueTests):
             token=ticket.token
         page=self.client.get('/cafe/kot/'+token).get_data(as_text=True)
         self.assertIn('Reason: Customer wants more!',page)
-        self.assertIn('Previous',page)
+        self.assertNotIn('Previous',page)
         self.assertFalse(any('\u0900' <= c <= '\u097f' for c in page))
         self.client.post('/cafe/kot-print',data={'csrf_token':'csrf-test','action':'language','hindi_enabled':'yes'})
         with self.app.app_context():
@@ -210,3 +210,37 @@ class KotChangesTests(KitchenPrintQueueTests):
         self.assertEqual(self.latest()['print_label'],'NEW ORDER')
         self.approve(self.ids[1:])
         self.assertEqual(self.latest()['print_label'],'MODIFIED')
+
+    def test_move_tickets_per_order_no_items_and_no_repeat(self):
+        from app.models import CafeTable
+        with self.app.app_context():
+            first=db.session.get(CafeOrder,self.oid)
+            source=first.table_id
+            target=CafeTable(name='T12',qr_slug='test-move')
+            second=CafeOrder(table_id=source,ordered_by_user_id=self.uid,status='open',daily_sequence=2)
+            db.session.add_all([target,second])
+            db.session.commit()
+            tid,sid=target.id,second.id
+        url=f'/cafe/tables/{source}/move-orders'
+        data={'order_ids':[str(self.oid),str(sid)],'target_table_id':str(tid)}
+        for _ in range(2):
+            self.assertEqual(self.client.post(url,data=data).status_code,302)
+        with self.app.app_context():
+            tickets=CafeKitchenTicket.query.all()
+            self.assertEqual({t.order_id for t in tickets},{self.oid,sid})
+            self.assertEqual(KotPrintJob.query.count(),2)
+            token=tickets[0].token
+            for ticket in tickets:
+                info=json.loads(ticket.contents_json)
+                self.assertEqual((info['previous_table'],info['table']),('T08','T12'))
+                self.assertEqual(info['table_items'],[])
+                self.assertEqual(info['items'],[])
+                self.assertEqual(db.session.get(CafeOrder,ticket.order_id).table_id,tid)
+        html=self.client.get('/cafe/kot/'+token).get_data(as_text=True)
+        for label in ('TABLE MOVED','Previous table: T08','Current table: T12','Order #'):
+            self.assertIn(label,html)
+        self.assertNotIn('Coffee',html)
+        legacy=self.poll().json['job']['ticket']
+        self.assertEqual((legacy['table'],legacy['print_time']),('From T08','To T12'))
+        self.approve(self.ids)
+        self.assertEqual(self.latest()['print_label'],'NEW ORDER')

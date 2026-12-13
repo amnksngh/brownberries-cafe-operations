@@ -160,8 +160,8 @@ an audit record stores before/after snapshots and the acting staff account (or
 an authorized reception kiosk context). A stale form must be refreshed before saving.
 
 - Each ticket shows its order number, table and original order time in IST.
-  Two cups on one order and three on another print as 0 to 2 and 0 to 3.
-  Reducing the first to one prints 2 to 1. Zero cancels that line.
+  Each line prints the current quantity for that order only.
+  Zero cancels that line. Before/after quantities stay in the audit.
   Place additional quantities on a new order. Approved quantities cannot increase.
 - Hindi names are optional in Menu Management. Blank names fall back to English.
   Dropdown reasons print in Hindi. Varieties remain as configured in the menu.
@@ -223,7 +223,7 @@ Admins and owners can open Kitchen KOT Printer and use **Print KOT in Hindi**,
 then **Save KOT language**. It is off by default, including on existing stations.
 The selected language is captured in each new ticket; historical tickets and
 reprints retain their original language. English mode uses English item names,
-Reason, Previous/Now and Parcel labels. Hindi mode uses optional Hindi names,
+Reason and Parcel labels. Hindi mode uses optional Hindi names,
 falling back to English for missing names. Menu varieties retain their configured text.
 
 Update kitchen_print_agent.py on the kitchen PC for English quantity/reason labels;
@@ -233,5 +233,5 @@ station key does not change. Do not run a manual agent beside the scheduled task
 Labels: NEW ORDER for the first KOT after settlement; RUNNING ORDER for a new
 order ID on an unsettled table; MODIFIED for changes/additions to an already
 printed order ID; CANCELLED when no kitchen items remain in the edited order ID,
-even when another order on that table still has kitchen items. Previous/Now counts
-apply only to the printed order ID, with varieties and parcel items separate.
+even when another order on that table still has kitchen items. A TABLE MOVED notice gives only the order ID, previous table and current table.
+Update both agent files to remove the previous/current count line on older agents.

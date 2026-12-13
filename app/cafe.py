@@ -4527,7 +4527,9 @@ def move_table_orders(table_id):
 
 
 def _move_table_orders_impl(table_id: int, next_url: str = ""):
-    blocked = _cash_session_gate()
+    from .kot_printing import lock, queue_table_move
+    lock()
+    blocked = _cash_session_gate(locked=True)
     if blocked:
         return blocked
     source_table = CafeTable.query.get_or_404(table_id)
@@ -4573,6 +4575,7 @@ def _move_table_orders_impl(table_id: int, next_url: str = ""):
 
     moved_refs = []
     for order in orders:
+        queue_table_move(order, source_table, target_table)
         order.table_id = target_table.id
         order.table = target_table
         moved_refs.append(order.display_code or _format_internal_order_code(order))

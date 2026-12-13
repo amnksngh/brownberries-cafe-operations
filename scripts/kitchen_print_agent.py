@@ -55,8 +55,12 @@ def compact_image(ticket, attempt=1):
         rows.append((f"Order #{ticket['order_id']}", True, False))
     if attempt > 1:
         rows.append(('REPRINT', True, False))
-    rows.append((f'{ticket.get("table", "")} | {ticket["print_time"]}', True, False))
-    rows.append(None)
+    if ticket.get('previous_table'):
+        rows.append((f"Previous table: {ticket['previous_table']}", True, False))
+        rows.append((f"Current table: {ticket['table']}", True, False))
+    else:
+        rows.append((f'{ticket.get("table", "")} | {ticket["print_time"]}', True, False))
+        rows.append(None)
     for item in ticket['table_items']:
         name = (item.get('hindi_name') or item['name']) if hindi else item['name']
         if item.get('size'):
@@ -64,8 +68,6 @@ def compact_image(ticket, attempt=1):
         if item.get('parcel'):
             name += ' (पैक)' if hindi else ' (Parcel)'
         rows.append((f'{name} × {item["current"]}', False, item.get('cancelled', False)))
-        if 'previous' in item:
-            rows.append((f'पहले {item["previous"]} → अब {item["current"]}' if hindi else f'Previous {item["previous"]} → Now {item["current"]}', False, False))
     reason = ticket.get('reason_hindi') if hindi else ticket.get('reason')
     if reason:
         rows.extend([None, (('कारण: ' if hindi else 'Reason: ')+reason,False,False)])
@@ -177,8 +179,6 @@ def render(ticket, attempt=1):
             line('Variety: '+item['size'])
         if item.get('parcel'):
             line('PARCEL', bold=True)
-        if 'previous' in item:
-            line(f'Previous: {item["previous"]} -> NEW TOTAL: {item["current"]}', bold=True)
         line('-'*width)
     if ticket.get('protocol') == 2:
         line('Acknowledge change on Kitchen Display.', bold=True)
@@ -265,7 +265,7 @@ def main():
                 conn.execute('UPDATE jobs SET ack=1 WHERE server=? AND id=?', (base,jid))
                 conn.commit()
             installed = ['SIMULATED KOT PRINTER'] if args.simulate else printers()
-            poll_result = api('/api/kot-station/poll', dict(printers=installed, protocol=3, order_header=True))
+            poll_result = api('/api/kot-station/poll', dict(printers=installed, protocol=3, order_header=True, move_layout=True))
             if poll_result.get('upgrade_required'):
                 report('Agent upgrade required; no job claimed.')
             job = poll_result.get('job')

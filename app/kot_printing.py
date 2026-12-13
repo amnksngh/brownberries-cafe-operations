@@ -93,6 +93,22 @@ def kitchen_snapshot(order):
             if x.approval_status == 'approved' and x.quantity > 0 and _include_in_kot(x.menu_item)]
 
 
+def queue_table_move(order, source, target):
+    """Save a routing notice in the same transaction as the table transfer."""
+    from .cafe import _format_pickup_number
+    payload = dict(protocol=3, kind='TABLE MOVED', print_label='TABLE MOVED',
+                   order_id=_format_pickup_number(order), previous_table=source.name,
+                   table=target.name, items=[], table_items=[], print_time='')
+    ticket = CafeKitchenTicket(order_id=order.id, token='move-' + secrets.token_urlsafe(32),
+                               contents_json=json.dumps(payload))
+    db.session.add(ticket)
+    db.session.flush()
+    station = db.session.get(KotPrintStation, 1)
+    if station and station.enabled and station.printer:
+        db.session.add(KotPrintJob(ticket_id=ticket.id, station_id=station.id))
+    return ticket
+
+
 def record_order_edit(order, before, kitchen_before, reason, table_before=None):
     """Called inside the order-edit transaction; never commits independently."""
     from .cafe import _format_pickup_number, _format_ist
@@ -219,6 +235,14 @@ def poll():
         payload = json.loads(ticket.contents_json)
         agent_protocol = data.get('protocol') if data.get('protocol') in (2, 3) else 1
         required = payload.get('protocol', 1)
+        if payload.get('previous_table') and not data.get('move_layout'):
+            # Existing compact agents render these two fields on the same line.
+            old, new = payload['previous_table'], payload['table']
+            payload['table'] = f'From {old}' if agent_protocol == 3 else f'{old} to {new}'
+            payload['print_time'] = f'To {new}'
+        if required == 3 and data.get('order_header') and not data.get('move_layout'):
+            for line in payload['table_items']:
+                line.pop('previous', None)
         if required == 3 and agent_protocol < 3:
             # Preserve existing English printing while the kitchen PC is upgraded.
             required = 2 if any(x.get('action') for x in payload['items']) else 1

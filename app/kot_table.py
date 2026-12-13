@@ -32,7 +32,9 @@ def table_state(order):
     ids = [row.id for row in orders] + [row.id for row in cancelled.all()]
     if order.status != 'paid' and order.id not in ids:
         ids.append(order.id)
-    has_ticket = bool(ids and CafeKitchenTicket.query.filter(CafeKitchenTicket.order_id.in_(ids)).first())
+    # A move before first approval is not a preparation ticket.
+    prep_tickets = CafeKitchenTicket.query.filter(~CafeKitchenTicket.token.startswith('move-'))
+    has_ticket = bool(ids and prep_tickets.filter(CafeKitchenTicket.order_id.in_(ids)).first())
     totals = {}
     # Table history determines the heading only. Never combine guests' quantities.
     for row in orders:
@@ -47,7 +49,7 @@ def table_state(order):
                 size=line.size_label or '', parcel=bool(line.is_parcel), quantity=0))
             entry['quantity'] += int(line.quantity or 0)
     return dict(totals=totals, has_ticket=has_ticket,
-        order_has_ticket=bool(CafeKitchenTicket.query.filter_by(order_id=order.id).first()))
+        order_has_ticket=bool(prep_tickets.filter_by(order_id=order.id).first()))
 
 def compact_payload(order, before, reason='', event='approval'):
     from .cafe import _format_ist
