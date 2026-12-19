@@ -212,7 +212,17 @@
     <div class="grid cashier-tax-toggle-grid">
       <label><input type="checkbox" id="apply-service-charge" name="apply_service_charge" value="1" {% if not selected_table.service_charge_opt_out_requested %}checked{% endif %} /> Service Charge (Voluntary) {% if service_charge_rate %}({{ '%.2f'|format(service_charge_rate) }}%){% endif %}</label>
     </div>
-    <div class="muted" id="settlement-breakdown-hint">Base: ₹{{ "%.2f"|format(table_settle_total or 0) }}</div>
+    {% if coupons %}
+    <label>Discount coupon
+      <select name="coupon_id" id="settlement-coupon" autocomplete="off">
+        <option value="" selected>No coupon</option>
+        {% for coupon in coupons %}
+        <option value="{{ coupon.id }}" data-kind="{{ coupon.kind }}" data-units="{{ coupon.units }}">{{ coupon.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% endif %}
+    <div aria-live="polite" class="muted" id="settlement-breakdown-hint">Base: ₹{{ "%.2f"|format(table_settle_total or 0) }}</div>
     <table>
       <thead>
         <tr><th>Settle</th><th>Order</th><th>Status</th><th>Total</th><th>State</th></tr>
@@ -647,12 +657,23 @@
     const serviceTax = document.getElementById("apply-service-charge")?.checked ? (Math.floor(((base * serviceRate / 100) + 1e-9) / 5) * 5) : 0;
     const gst = 0;
     const cst = 0;
-    const grand = base + serviceTax;
+    const gross = Math.round((base + serviceTax) * 100);
+    const select = form.querySelector("#settlement-coupon");
+    const option = select?.selectedOptions[0];
+    const units = Number(option?.dataset.units || 0);
+    const paise = option?.dataset.kind === "percent" ? Math.round(gross * units / 10000) : units;
+    const invalid = !!option?.value && (paise <= 0 || paise >= gross);
+    const warning = invalid ? "Choose a smaller discount or No coupon. A positive balance is required." : "";
+    select?.setCustomValidity(warning);
+    const discount = invalid ? 0 : paise / 100;
+    const grand = gross / 100 - discount;
     return {
       base,
       serviceTax,
       gst,
       cst,
+      discount,
+      warning,
       grand,
     };
   }
@@ -800,6 +821,8 @@
     if (breakdownHint) {
       const parts = [`Base: ₹${totals.base.toFixed(2)}`];
       if (totals.serviceTax > 0) parts.push(`Service Charge: ₹${totals.serviceTax.toFixed(2)}`);
+      if (totals.discount) parts.push("Discount −₹" + totals.discount.toFixed(2));
+      if (totals.warning) parts.push(totals.warning);
       breakdownHint.textContent = `${parts.join(" | ")} | Final: ₹${totals.grand.toFixed(2)}`;
     }
     if (paymentRowsEl && syncPrimaryPayment) {
@@ -893,7 +916,7 @@
     const form = root.getElementById ? root.getElementById("table-settlement-form") : document.getElementById("table-settlement-form");
     if (form && form.dataset.taxBound !== "1") {
       form.dataset.taxBound = "1";
-      form.querySelectorAll('input[name="order_ids"], #apply-service-charge').forEach((field) => {
+      form.querySelectorAll('input[name="order_ids"], #apply-service-charge, #settlement-coupon').forEach((field) => {
         field.addEventListener("change", () => updateSettlementUi(true));
       });
     }

@@ -354,6 +354,9 @@
         <div class="totals-row"><span>{{ label }}</span><strong>{{ '-' if field=='discount' else '' }}&#8377;{{ '%.2f'|format(swiggy_bill[field]) }}</strong></div>
         {% endfor %}
         {% endif %}
+        {% if coupon_discount %}
+        <div class="totals-row"><span style="overflow-wrap:anywhere">Coupon {{ coupon_code }}</span><strong>−₹{{ "%.2f"|format(coupon_discount) }}</strong></div>
+        {% endif %}
         <div class="totals-row grand"><span>Total</span><strong>₹{{ "%.2f"|format(settlement_total or 0) }}</strong></div>
       </section>
 

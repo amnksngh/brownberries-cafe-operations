@@ -11,6 +11,8 @@ from zoneinfo import ZoneInfo
 
 import qrcode
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+from sqlalchemy.exc import IntegrityError
+from .coupons import DiscountCoupon, CouponRedemption, new_coupon, allocate_discount
 from flask import Blueprint, Response, current_app, flash, g, has_request_context, jsonify, redirect, render_template, request, session, url_for
 from openpyxl import Workbook
 from sqlalchemy.orm import joinedload
@@ -4385,6 +4387,34 @@ def kitchen_ticket(token):
     return response
 
 
+@bp.route("/discount-coupons", methods=["GET", "POST"])
+@roles_required("admin")
+def discount_coupons():
+    token = session.setdefault("coupon_csrf", secrets.token_hex(24))
+    if request.method == "POST":
+        if not secrets.compare_digest(request.form.get("csrf", "").encode(), token.encode()):
+            return Response("Reload the coupon page and try again.", 400)
+        action = request.form.get("action")
+        try:
+            if action == "create":
+                db.session.add(new_coupon(request.form, g.current_user.id))
+            elif action in ("enable", "disable"):
+                coupon = DiscountCoupon.query.get_or_404(request.form.get("id", type=int))
+                coupon.active = action == "enable"
+            else:
+                return Response("Unknown action", 400)
+            db.session.commit()
+            flash("Coupon saved.", "success")
+        except ValueError as exc:
+            flash(str(exc), "error")
+        except IntegrityError:
+            db.session.rollback()
+            flash("That coupon code already exists.", "error")
+        return redirect(url_for("cafe.discount_coupons"))
+    return render_template("cafe/coupons.html", token=token,
+                           coupons=DiscountCoupon.query.order_by(DiscountCoupon.code).all())
+
+
 @bp.route("/tables/<int:table_id>/clear-orders", methods=["POST"])
 @roles_required("admin", "manager", "cashier")
 def clear_table_orders(table_id):
@@ -4429,6 +4459,20 @@ def _clear_table_orders_impl(table_id: int, next_url: str = ""):
         return redirect(next_url or url_for("cafe.cashier", table_id=table.id, tab="running"))
     tax_flags = _selected_tax_flags()
     settlement_breakdowns = _settlement_tax_breakdowns(payable_orders, flags=tax_flags)
+    coupon_id = request.form.get("coupon_id", "").strip()
+    coupon = None
+    if coupon_id:
+        if re.fullmatch(r"[1-9][0-9]{0,9}", coupon_id):
+            coupon = DiscountCoupon.query.filter_by(id=int(coupon_id), active=True).first()
+        try:
+            if not coupon:
+                raise ValueError("Coupon unavailable. Refresh the bill and choose again.")
+            if {o.id for o in payable_orders} != selected_order_ids:
+                raise ValueError("Orders changed. Review the selected orders and coupon again.")
+            shares = allocate_discount(coupon, settlement_breakdowns)
+        except ValueError as exc:
+            flash(str(exc), "error")
+            return redirect(next_url or url_for("cafe.cashier", table_id=table.id, tab="running"))
     selected_total = round(sum(item["grand_total"] for item in settlement_breakdowns), 2)
     split_total = round(sum(float(row["amount"]) for row in split_rows), 2)
     if round(split_total - selected_total, 2) != 0:
@@ -4454,6 +4498,10 @@ def _clear_table_orders_impl(table_id: int, next_url: str = ""):
         order.payment_breakdown_json = payment_breakdown_json
         order.settlement_group_id = settlement_group_id
         count += 1
+    if coupon:
+        for order, share in zip(payable_orders, shares):
+            db.session.add(CouponRedemption(order_id=order.id, coupon_id=coupon.id, code=coupon.code,
+                                           amount_paise=share, applied_by=getattr(g.current_user, "id", None)))
     settlement_label = ", ".join(f"#{_format_pickup_number(order)}" for order in payable_orders)
     for row in split_rows:
         if row["method"].lower() != "cash":
@@ -5089,6 +5137,7 @@ def _render_cashier_view(kiosk_mode: bool = False, access_key: str = ""):
     current_cashier_url = request.url
     return render_template(
         "cafe/cashier.html",
+        coupons=DiscountCoupon.query.filter_by(active=True).order_by(DiscountCoupon.code).all() if selected_table else [],
         tab=tab,
         tables=tables,
         running_map=running_map,
@@ -5303,6 +5352,8 @@ def _render_public_receipt(receipt_orders: list[CafeOrder], *, is_preview: bool)
             )
     return render_template(
         "cafe/receipt_public.html",
+        coupon_code=next((o.coupon_redemption.code for o in receipt_orders if o.coupon_redemption), None),
+        coupon_discount=sum(o.coupon_redemption.amount_paise for o in receipt_orders if o.coupon_redemption) / 100,
         order=primary_order,
         receipt_orders=receipt_orders,
         receipt_lines=receipt_lines,
@@ -9468,6 +9519,7 @@ def export_stats():
     ws3.append([])
     kpi = payload["summary"]
     ws3.append(["Total Sales", kpi["revenue"]["total_sales"]])
+    ws3.append(["Coupon Discounts", kpi["revenue"]["coupon_discounts"]])
     ws3.append(["Total Orders", kpi["revenue"]["total_orders"]])
     ws3.append(["Average Order Value", kpi["revenue"]["average_order_value"]])
     ws3.append(["Total Payments Collected", kpi["payments"]["total_collected"]])
@@ -10246,6 +10298,7 @@ def _build_stats_payload(filters, use_cache=True):
     orders = (
         CafeOrder.query.options(
             joinedload(CafeOrder.table),
+            joinedload(CafeOrder.coupon_redemption),
             joinedload(CafeOrder.order_items).joinedload(CafeOrderItem.menu_item),
         )
         .filter(
@@ -10294,7 +10347,9 @@ def _build_stats_payload(filters, use_cache=True):
             ratio = (matched_subtotal / all_line_subtotal) if all_line_subtotal > 0 else 1.0
             if order.payment_type == 'Swiggy':
                 extra = order.total_amount - all_line_subtotal - float(order.gst_amount or 0)
-            matched_total = round(matched_subtotal + (extra * ratio), 2)
+            redemption = order.coupon_redemption
+            discount = round(redemption.amount_paise * ratio) / 100 if redemption else 0
+            matched_total = max(0, round(matched_subtotal + (extra * ratio) - discount, 2))
             filtered.append(
                 {
                     "order": order,
@@ -10303,6 +10358,7 @@ def _build_stats_payload(filters, use_cache=True):
                     "matched_items": matched_items,
                     "matched_subtotal": matched_subtotal,
                     "matched_total": matched_total,
+                    "coupon_discount": discount,
                     "ratio": ratio,
                 }
             )
@@ -10726,6 +10782,7 @@ def _build_stats_payload(filters, use_cache=True):
         ),
         "revenue": {
             "total_sales": round(total_sales, 2),
+            "coupon_discounts": round(sum(r["coupon_discount"] for r in filtered_orders), 2),
             "total_orders": total_orders,
             "average_order_value": round(avg_order_value, 2),
             "highest_order_value": highest_order,

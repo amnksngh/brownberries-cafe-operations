@@ -14,6 +14,9 @@
 <section class="panel">
   <h2>Cafe Modules</h2>
   <div class="links">
+    {% if user_has_any_role(g.current_user, 'admin') %}
+    <a href="{{ url_for('cafe.discount_coupons') }}">Create discount coupon</a>
+    {% endif %}
     <a href="{{ url_for('cafe.tables') }}">Table Management</a>
     <a href="{{ url_for('cafe.menu') }}">Menu Management</a>
     {% if user_has_any_role(g.current_user, "admin", "manager") %}<a href="{{ url_for('operations.index') }}">Operational Responsibilities <span class="tag">Experimental</span></a>{% endif %}

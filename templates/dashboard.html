@@ -7,6 +7,9 @@
     <p>Manage live cafe and library workflows in one place.</p>
   </div>
 </section>
+{% if user_has_any_role(g.current_user, 'admin') %}
+  <div class="links"><a href="{{ url_for('cafe.discount_coupons') }}">Create discount coupon</a></div>
+{% endif %}
 <section class="stats">
   <article class="metric">
     <a href="{{ open_orders_href }}" style="display:block;color:inherit;text-decoration:none;">

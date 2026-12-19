@@ -92,6 +92,11 @@
 {% endif %}
 <section class="stats-kpi-grid">
   <article class="metric kpi-card">
+    <h3>Coupon Discounts</h3>
+    <p>₹{{ "%.2f"|format(stats_payload.summary.revenue.coupon_discounts) }}</p>
+    <span class="muted">Included in net sales</span>
+  </article>
+  <article class="metric kpi-card">
     <h3>Total Sales</h3>
     <p>₹{{ "%.2f"|format(stats_payload.summary.revenue.total_sales) }}</p>
     <span class="kpi-delta {% if stats_payload.summary.growth.total_sales_pct >= 0 %}positive{% else %}negative{% endif %}">

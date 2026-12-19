@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel">
+  <a href="{{ url_for('cafe.home') }}">‹ Cafe Modules</a>
+  <h2>Create discount coupon</h2>
+  <p class="muted">Cashiers can apply one active coupon to the selected bill after any voluntary service charge. The balance must stay above zero.</p>
+  <form method="post" class="grid grid-4">
+    <input type="hidden" name="csrf" value="{{ token }}">
+    <label>Coupon code<input required name="code" maxlength="32" placeholder="WELCOME10" pattern="[a-zA-Z0-9][a-zA-Z0-9_\-]{0,31}"></label>
+    <label>Discount type<select name="kind"><option value="percent">Percentage (%)</option><option value="flat">Flat amount (₹)</option></select></label>
+    <label>Discount value<input type="number" name="value" min="0.01" step="0.01" required></label>
+    <button name="action" value="create">Create coupon</button>
+  </form>
+</section>
+<section class="panel">
+  <h2>Discount coupons</h2>
+  <p class="muted">Disable a coupon to remove it from future settlements. Existing receipts keep their original discount.</p>
+  {% for coupon in coupons %}
+  <form method="post" class="actions" style="display:flex;align-items:center;gap:1rem;flex-wrap:wrap;padding:.7rem 0;border-bottom:1px solid #ddd">
+    <input type="hidden" name="csrf" value="{{ token }}">
+    <input type="hidden" name="id" value="{{ coupon.id }}">
+    <strong>{{ coupon.label }}</strong>
+    <span class="tag">{{ 'Active' if coupon.active else 'Disabled' }}</span>
+    <button style="margin-left:auto" name="action" value="{{ 'disable' if coupon.active else 'enable' }}">{{ 'Disable' if coupon.active else 'Enable' }}</button>
+  </form>
+  {% else %}<p>No coupons yet. Settlements default to the full price.</p>{% endfor %}
+</section>
+{% endblock %}
