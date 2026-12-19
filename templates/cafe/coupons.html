@@ -3,7 +3,7 @@
 <section class="panel">
   <a href="{{ url_for('cafe.home') }}">‹ Cafe Modules</a>
   <h2>Create discount coupon</h2>
-  <p class="muted">Cashiers can apply one active coupon to the selected bill after any voluntary service charge. The balance must stay above zero.</p>
+  <p class="muted">Cashiers can apply one active coupon to the selected bill after any voluntary service charge. Discounts round down to whole rupees once per bill. The balance must stay above zero.</p>
   <form method="post" class="grid grid-4">
     <input type="hidden" name="csrf" value="{{ token }}">
     <label>Coupon code<input required name="code" maxlength="32" placeholder="WELCOME10" pattern="[a-zA-Z0-9][a-zA-Z0-9_\-]{0,31}"></label>

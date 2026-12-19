@@ -4498,7 +4498,7 @@ def _clear_table_orders_impl(table_id: int, next_url: str = ""):
         order.payment_breakdown_json = payment_breakdown_json
         order.settlement_group_id = settlement_group_id
         count += 1
-    if coupon:
+    if coupon and any(shares):
         for order, share in zip(payable_orders, shares):
             db.session.add(CouponRedemption(order_id=order.id, coupon_id=coupon.id, code=coupon.code,
                                            amount_paise=share, applied_by=getattr(g.current_user, "id", None)))

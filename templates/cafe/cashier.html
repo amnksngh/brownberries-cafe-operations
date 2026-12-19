@@ -661,8 +661,9 @@
     const select = form.querySelector("#settlement-coupon");
     const option = select?.selectedOptions[0];
     const units = Number(option?.dataset.units || 0);
-    const paise = option?.dataset.kind === "percent" ? Math.round(gross * units / 10000) : units;
-    const invalid = !!option?.value && (paise <= 0 || paise >= gross);
+    const rupees = Math.floor(option?.dataset.kind === "percent" ? gross * units / 1000000 : units / 100);
+    const paise = rupees * 100;
+    const invalid = !!option?.value && paise >= gross;
     const warning = invalid ? "Choose a smaller discount or No coupon. A positive balance is required." : "";
     select?.setCustomValidity(warning);
     const discount = invalid ? 0 : paise / 100;
@@ -822,6 +823,8 @@
       const parts = [`Base: ₹${totals.base.toFixed(2)}`];
       if (totals.serviceTax > 0) parts.push(`Service Charge: ₹${totals.serviceTax.toFixed(2)}`);
       if (totals.discount) parts.push("Discount −₹" + totals.discount.toFixed(2));
+      if (!totals.discount && !totals.warning && document.getElementById("settlement-coupon")?.value)
+        parts.push("Discount rounded down to ₹0");
       if (totals.warning) parts.push(totals.warning);
       breakdownHint.textContent = `${parts.join(" | ")} | Final: ₹${totals.grand.toFixed(2)}`;
     }

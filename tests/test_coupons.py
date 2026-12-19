@@ -15,12 +15,18 @@ class CouponTests(unittest.TestCase):
         for value in ('-1','0','100','101','NaN','1.222'):
             with self.assertRaises(ValueError):
                 new_coupon(dict(code='TEST',kind='percent',value=value),1)
-        flat=new_coupon(dict(code='off',kind='flat',value='0.05'),1)
-        self.assertEqual(allocate_discount(flat,[dict(grand_total=1)]*3),[2,2,1])
+        flat=new_coupon(dict(code='off',kind='flat',value='10.99'),1)
+        rows=[dict(grand_total=100) for _ in range(3)]
+        self.assertEqual(allocate_discount(flat,rows),[334,333,333])
+        self.assertAlmostEqual(sum(r['grand_total'] for r in rows),290)
         with self.assertRaises(ValueError):
             allocate_discount(flat,[dict(grand_total=0.05)])
         percent=new_coupon(dict(code='save',kind='percent',value='10'),1)
-        self.assertEqual(allocate_discount(percent,[dict(grand_total=10.05)]),[101])
+        for gross, paise in [(10.05,100),(99.99,900),(100,1000),(9.99,0),(457.50,4500)]:
+            row=dict(grand_total=gross)
+            self.assertEqual(allocate_discount(percent,[row]),[paise])
+            self.assertAlmostEqual(row['grand_total'],gross-paise/100)
+        self.assertEqual(allocate_discount(percent,[dict(grand_total=15),dict(grand_total=15)]),[150,150])
 
     def test_checkout(self):
         with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
