@@ -1,6 +1,6 @@
 .dish-directory {display:contents}
 .dish-directory [hidden],.qr-menu-grid [hidden],button.dish-restore[hidden]{display:none!important}
-body > .items-trigger {position:fixed;right:max(16px,calc((100vw - 940px)/2));bottom:calc(7rem + env(safe-area-inset-bottom) + var(--mobile-fixed-bottom-offset,0px));z-index:65;display:flex;align-items:center;gap:8px;width:auto;background:#2c1d17;color:white;box-shadow:0 5px 18px #30170e42;padding:13px 20px;border-radius:30px;font-size:15px;border:1px solid #ffffff44}
+body > .items-trigger {position:fixed;right:max(16px,calc((100vw - 1800px)/2));bottom:calc(7rem + env(safe-area-inset-bottom) + var(--mobile-fixed-bottom-offset,0px));z-index:65;display:flex;align-items:center;gap:8px;width:auto;background:#2c1d17;color:white;box-shadow:0 5px 18px #30170e42;padding:13px 20px;border-radius:30px;font-size:15px;border:1px solid #ffffff44}
 body:has(.qr-browsing-preview) > .items-trigger {bottom:calc(1.4rem + env(safe-area-inset-bottom))}
 .dish-directory .dish-sheet {width:min(92vw,460px);max-height:76dvh;padding:0;background:#fffcf7;color:#322117;border:0;border-radius:22px;margin:auto auto max(22px,env(safe-area-inset-bottom));box-shadow:0 18px 60px #160d083d}
 .dish-sheet::backdrop {background:#1f1610a8}
@@ -14,7 +14,23 @@ body:has(.qr-browsing-preview) > .items-trigger {bottom:calc(1.4rem + env(safe-a
 .dish-count {font:600 13px system-ui;color:#7b6555;border-radius:15px;background:#f4ece1;padding:3px 10px}
 .dish-extra {text-transform:uppercase;letter-spacing:.15em;font-size:12px;color:#795744}
 body:has(.dish-sheet[open]) {overflow:hidden}
-.item-grid.qr-menu-grid {display:block;max-width:910px;margin:0 auto;width:100%;min-width:0;padding-bottom:6rem}
+/* Use the space inside the menu panel, including in split-screen windows. */
+main.container:has(.qr-menu-grid) {max-width:1800px}
+.item-grid.qr-menu-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(min(100%,332px),1fr));
+  gap:0 clamp(22px,2vw,36px);
+  margin:0 auto;
+  width:100%;
+  min-width:0;
+  padding-bottom:6rem;
+}
+.qr-menu-grid > :is(.dish-heading,.dish-subheading) {grid-column:1/-1}
+@media (min-width:740px) {
+  .qr-menu-grid article.item-card {grid-template-rows:1fr;min-width:0}
+  .qr-menu-grid .dish-copy .item-name {font-size:1.17rem}
+  .qr-menu-grid .item-card .item-actions {align-self:end}
+}
 .qr-menu-grid .dish-heading {display:flex;align-items:center;gap:12px;margin:1.4rem 0 .3rem;font-size:1.6rem;overflow-wrap:anywhere}
 .qr-menu-grid .dish-subheading {font-size:1.08rem;letter-spacing:.01em;color:#66422f;padding:12px 0 8px;margin:9px 0 0;border-bottom:1px solid #e5d9cb;overflow-wrap:anywhere}
 .qr-menu-grid article.item-card {display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:10px 18px;align-items:start;padding:22px 0;margin:0;width:100%;border:0;border-bottom:1px dashed #d8c7b8;border-radius:0;box-shadow:none;background:none;min-height:0;height:auto}
@@ -41,3 +57,13 @@ body > .items-trigger[hidden],body:has(#qr-menu-shell.hidden,#menu-view.hidden,.
 .dish-copy button.dish-read-more {display:inline;padding:0;margin:0 0 5px;background:none;border:0;box-shadow:none;color:#754225;font-size:13px;text-decoration:underline;width:auto}
 .qr-menu-grid .dish-heading:first-child{margin-top:0}
 @media(max-width:520px){body:has(#staff-items-grid) > .items-trigger{bottom:calc(5.2rem + env(safe-area-inset-bottom))}}
+.qr-menu-grid .dish-single {display:flex;flex-direction:column;min-width:0}
+.qr-menu-grid .dish-single:has(.dish-subheading[hidden]) {display:none}
+.qr-menu-grid .dish-single > article.item-card {flex:1}
+@media (min-width:740px) {
+  .qr-menu-grid .item-card .quick-add-row {flex:1 1 100%;align-items:center;flex-wrap:nowrap}
+  .qr-menu-grid .quick-add-row .qty-control {display:flex;gap:5px;align-items:center;flex:0 0 auto}
+  .qr-menu-grid .qty-control .qty-input {width:54px;min-width:0;padding-inline:4px}
+  .qr-menu-grid .qty-control .qty-btn {width:34px;height:36px;padding:0}
+  .qr-menu-grid .quick-add-row .add-to-cart-btn {flex:1;min-width:64px;width:auto}
+}

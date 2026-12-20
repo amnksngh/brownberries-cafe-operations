@@ -77,9 +77,12 @@
       nodes.push([title,all]);
       shortcut(label,all.length,false,()=>{reset();jump(title);});
       for(const section of sections) {
+        const container=section.label && section.cards.length===1
+          ? node('section','dish-single','') : grid;
+        if(container!==grid) grid.append(container);
         if(section.label) {
           const sub=node('h3','dish-subheading',section.label);
-          grid.append(sub);
+          container.append(sub);
           nodes.push([sub,section.cards]);
           shortcut(section.label,section.cards.length,true,()=>{reset();jump(sub);});
         }
@@ -106,7 +109,7 @@
               more.setAttribute('aria-expanded',String(!short));
             };
           }
-          grid.append(card);
+          container.append(card);
         }
       }
     }
