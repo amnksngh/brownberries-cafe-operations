@@ -143,6 +143,56 @@ class MenuClassificationTests(unittest.TestCase):
         self.assertTrue(response.json["ok"])
         self.assertEqual((first.price, second.price), (125, 150))
 
+    def test_optional_subcategory_tags_and_nutrition(self):
+        from app.menu_navigation import build_menu_navigation
+        item = self.item(customer_visible=True)
+        values = MultiDict(dict(navigation_section_id="group:1", dietary_tags="Protein rich, #Items at 299",
+                                protein_pct="18.5", carbs_pct="30", fat_pct="0", available="on"))
+        self.assertIsNone(_apply_menu_item_form_values(item, values, MultiDict()))
+        db.session.commit()
+        self.assertEqual(navigation_label(item), "Beverages")
+        self.assertEqual((item.protein_pct, item.carbs_pct, item.fat_pct), (18.5,30,0))
+        self.assertTrue(item.customer_visible)
+        promo = MenuNavSection(group_id=1, slug="offer", label="Items at 299", collection_kind="tag")
+        db.session.add(promo)
+        db.session.commit()
+        def tokens():
+            return build_menu_navigation([item], {}, configuration=load_menu_navigation_configuration())["item_tokens"][item.id]
+        self.assertIn("beverages:offer",tokens())
+        promo.active=False
+        db.session.commit()
+        self.assertNotIn("beverages:offer",tokens())
+        values.update({})
+        values["navigation_section_id"]="12"
+        values["protein_pct"]="101"
+        self.assertTrue(_apply_menu_item_form_values(item,values,MultiDict()))
+        db.session.rollback()
+        values["protein_pct"]=""
+        self.assertIsNone(_apply_menu_item_form_values(item,values,MultiDict()))
+        db.session.commit()
+        self.assertEqual(navigation_label(item),"Beverages / Hot Coffee")
+        self.assertIsNone(item.protein_pct)
+
+    def test_reorder_both_levels_and_delete_preserves_dishes(self):
+        item = self.item(customer_visible=True)
+        db.session.add(MenuNavGroup(id=2,slug="food",label="Food"))
+        db.session.add(MenuNavSection(id=13,group_id=1,slug="iced",label="Iced"))
+        db.session.commit()
+        client = self.app.test_client()
+        url = "/cafe/menu/navigation/"
+        groups = [dict(id=2,sections=[]),dict(id=1,sections=[13,12])]
+        self.assertEqual(client.post(url+"order",json=dict(groups=groups)).status_code,200)
+        self.assertEqual(self.section.display_order,20)
+        self.assertEqual(self.section.group.display_order,20)
+        groups[1]["sections"]=[12,12]
+        self.assertEqual(client.post(url+"order",json=dict(groups=groups)).status_code,409)
+        client.post(url+"sections/12/delete")
+        self.assertEqual(navigation_label(item),"Beverages")
+        client.post(url+"groups/1/delete",data={"move_to":"group:2"})
+        self.assertEqual(navigation_label(item),"Food")
+        self.assertTrue(item.customer_visible)
+        self.assertIsNone(db.session.get(MenuNavGroup,1))
+
     def test_navigation_reorder_and_single_default(self):
         self.section.is_default = True
         other = MenuNavSection(id=13, group_id=1, slug="tea", label="Tea", active=True)

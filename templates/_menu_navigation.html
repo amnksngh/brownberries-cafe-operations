@@ -1,47 +1,11 @@
-<div
-  id="{{ menu_navigation_id }}"
-  class="qr-category-bar menu-navigation"
-  data-default-group="{{ menu_navigation.default_group }}"
-  data-default-section="{{ menu_navigation.default_section }}"
->
-  <div class="menu-nav-primary" role="tablist" aria-label="Main menu categories">
-    {% for group in menu_navigation.groups %}
-    <button
-      type="button"
-      class="qr-cat-pill menu-nav-main-pill{% if group.key == menu_navigation.default_group %} active{% endif %}"
-      data-menu-group="{{ group.key }}"
-      data-default-section="{{ group.default_section }}"
-      role="tab"
-      aria-selected="{{ 'true' if group.key == menu_navigation.default_group else 'false' }}"
-    >{{ group.label }}</button>
-    {% endfor %}
-  </div>
-  <div class="menu-nav-secondary-shell">
-    <div class="menu-nav-secondary" aria-label="Menu subcategories">
-      {% for group in menu_navigation.groups %}
-      <div
-        class="menu-nav-secondary-row{% if group.key == menu_navigation.default_group %} active{% endif %}"
-        data-menu-submenu="{{ group.key }}"
-        {% if group.key != menu_navigation.default_group %}hidden{% endif %}
-      >
-        {% for section in group.sections %}
-        <button
-          type="button"
-          class="qr-cat-pill menu-nav-section-pill{% if section.key == group.default_section %} active{% endif %}"
-          data-menu-section="{{ section.key }}"
-          data-menu-section-group="{{ group.key }}"
-          aria-pressed="{{ 'true' if section.key == group.default_section else 'false' }}"
-        >{{ section.label }}{% if section.count %}<span class="menu-nav-count">{{ section.count }}</span>{% endif %}</button>
-        {% endfor %}
-      </div>
-      {% endfor %}
-    </div>
-    <button
-      type="button"
-      class="menu-nav-scroll-cue"
-      data-menu-scroll-cue
-      aria-label="Show more subcategories"
-      title="Show more subcategories"
-    >More <b aria-hidden="true">›</b></button>
-  </div>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/menu-list.css') }}">
+<div id="{{ menu_navigation_id }}" class="dish-directory">
+  <script type="application/json" class="dish-layout">{{ menu_navigation.groups|tojson }}</script>
+  <button type="button" class="items-trigger" aria-haspopup="dialog" aria-label="Items" hidden>
+    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 4h13M6 10h13M6 16h13M1 4h2M1 10h2M1 16h2"/></svg> Items
+  </button>
+  <dialog class="dish-sheet" aria-label="Menu categories">
+    <header><strong>Menu categories</strong><button type="button" aria-label="Close menu categories">×</button></header>
+    <div class="dish-index"></div>
+  </dialog>
 </div>

@@ -1,0 +1,3 @@
+{% for tag in (item.dietary_tags or '').split(',') if tag.strip() and not tag.strip().startswith("#") %}
+<span class="item-tag dish-tag">{{ tag.strip() }}</span>
+{% endfor %}

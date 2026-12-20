@@ -59,12 +59,18 @@ def backfill_menu_classification():
 
 def navigation_label(item):
     section = item.navigation_section
-    return f"{section.group.label} / {section.label}" if section and section.group else "Unassigned"
+    return section_label(section) if section and section.group else "Unassigned"
+
+
+def section_label(section):
+    if section.slug == "__direct__":
+        return section.group.label
+    return f"{section.group.label} / {section.label}"
 
 
 def navigation_filter_options():
     return [
-        {"id": section.id, "name": f"{section.group.label} / {section.label}"}
+        {"id": section.id, "name": section_label(section)}
         for section in MenuNavSection.query.filter_by(collection_kind="catalog").all()
     ]
 

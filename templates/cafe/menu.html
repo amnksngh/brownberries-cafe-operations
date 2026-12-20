@@ -25,11 +25,21 @@
       .nav-sort-table { margin: 0; }
       .nav-sort-controls { display: flex; gap: .25rem; align-items: center; }
       .nav-sort-controls button { padding: .3rem .5rem; }
-      .nav-layout-status { margin-left: .75rem; }
+      .drag-nav { touch-action:none; cursor:grab; font-size:1.3rem; padding:.35rem .65rem; }
+      .sort-tools { position:sticky; top:var(--topbar-height,65px); background:#fffaf4; padding:.65rem; z-index:4; }
+      #nav-groups h3 { display:flex;align-items:center;gap:.5rem;margin-bottom:.35rem;overflow-wrap:anywhere; }
+      #nav-groups h3 .nav-sort-up {margin-left:auto}
+      #nav-groups h3 button {min-width:36px;flex-shrink:0}
+      .nav-details summary {cursor:pointer;color:#715039;padding:.45rem 0}
+      .nav-details select[name=group_id],.nav-details select[name=collection_kind]{min-width:10rem}
+      #nav-groups .moving { outline:2px solid #338361; background:#effaf4; }
+      #nav-groups input[name=label] { min-width:9rem; }
+      #nav-groups section { margin:1rem 0; min-width:0; }
+      #nav-groups { min-width:0; max-width:100%; }
     </style>
     <section class="panel">
       <h3>Menu Navigation</h3>
-      <p class="muted">Controls the two navigation rows used by QR ordering, staff-assisted ordering, and menu browsing. The global default opens first; each main category has its own default subcategory.</p>
+      <p class="muted">Drag the handles or use the arrows, then save the order. Assign dishes in Menu Items. For a temporary offer, add an Offer collection and give the dishes a matching tag prefixed with #, such as #Items at ₹299. Disable the collection when it ends. Labels do not change prices.</p>
       <form method="post" action="{{ url_for('cafe.add_menu_navigation_group') }}" class="grid grid-3">
         <label>New Main Category <input name="label" required placeholder="Seasonal" /></label>
         <label>Display Order <input name="display_order" type="number" value="50" /></label>
@@ -37,32 +47,43 @@
       </form>
     </section>
 
+    <div class="sort-tools"><button id="save-menu-order" type="button" disabled data-url="{{ url_for('cafe.save_menu_order') }}">Save menu order</button> <span id="order-status" role="status"></span></div>
+    <div id="nav-groups">
     {% for group in navigation_groups %}
-    <section class="panel">
-      <h3>{{ group.label }} {% if group.is_global_default %}<span class="tag">Global Default</span>{% endif %}</h3>
+    <section class="panel" data-group-id="{{ group.id }}">
+      <h3><button type="button" class="drag-nav" title="Drag category" aria-label="Drag {{ group.label }}">⠿</button>
+      {{ group.label }} <button type="button" class="nav-sort-up" aria-label="Move {{ group.label }} up">↑</button> <button type="button" class="nav-sort-down" aria-label="Move {{ group.label }} down">↓</button></h3>
+      <details class="nav-details"><summary>Manage category and subcategories</summary>
       <div class="grid grid-4">
         <label>Name <input form="nav-group-{{ group.id }}" name="label" value="{{ group.label }}" required /></label>
-        <label>Display Order <input form="nav-group-{{ group.id }}" name="display_order" type="number" value="{{ group.display_order }}" /></label>
+        <input type="hidden" form="nav-group-{{ group.id }}" name="display_order" value="{{ group.display_order }}" />
         <label><input form="nav-group-{{ group.id }}" type="checkbox" name="active" {% if group.active %}checked{% endif %} /> Active</label>
-        <label><input form="nav-group-{{ group.id }}" type="checkbox" name="is_global_default" {% if group.is_global_default %}checked{% endif %} /> Open first globally</label>
       </div>
       <form id="nav-group-{{ group.id }}" method="post" action="{{ url_for('cafe.update_menu_navigation_group', group_id=group.id) }}" class="inline">
         <button type="submit">Save Main Category</button>
       </form>
-      <form method="post" action="{{ url_for('cafe.delete_menu_navigation_group', group_id=group.id) }}" class="inline confirm-delete-form" data-confirm-message="Delete '{{ group.label }}'? It must have no subcategories.">
+      <form method="post" action="{{ url_for('cafe.delete_menu_navigation_group', group_id=group.id) }}" class="inline confirm-delete-form" data-confirm-message="Delete '{{ group.label }}'? This also removes its subcategories and moves assigned items to the selected category.">
+        {% if group.sections|map(attribute='menu_items')|select|list %}
+        <label>Move all items on deletion
+          <select name="move_to" required>
+            <option value="">Select destination</option>
+            {% for destination in navigation_groups if destination.active and destination.id != group.id %}
+            <option value="group:{{ destination.id }}">{{ destination.label }} · No subcategory</option>
+            {% endfor %}
+          </select>
+        </label>
+        {% endif %}
         <button type="submit">Delete Main Category</button>
       </form>
 
-      <p class="muted">Use ↑ and ↓ to reorder subcategories. Select one default, then save the order and default below. Other field edits use the row's Save button.</p>
-      <form id="nav-layout-{{ group.id }}" class="nav-layout-form" data-group-id="{{ group.id }}" action="{{ url_for('cafe.update_menu_navigation_layout', group_id=group.id) }}" method="post"></form>
       <div class="nav-sort-wrap">
       <table class="nav-sort-table" data-group-id="{{ group.id }}">
         <thead>
-        <tr><th>Subcategory</th><th>Main Category</th><th>Order</th><th>Content</th><th>Active / Default</th><th>Assigned Items</th><th>Actions</th></tr>
+        <tr><th>Subcategory</th><th>Main Category</th><th>Order</th><th>Content</th><th>Active</th><th>Assigned Items</th><th>Actions</th></tr>
         </thead><tbody>
-        {% for subsection in group.sections %}
+        {% for subsection in group.sections if subsection.slug != "__direct__" %}
         <tr data-section-id="{{ subsection.id }}">
-          <td><input form="nav-section-{{ subsection.id }}" name="label" value="{{ subsection.label }}" required /></td>
+          <td><div class="nav-sort-controls"><button type="button" class="drag-nav" aria-label="Drag {{ subsection.label }}">⠿</button><input form="nav-section-{{ subsection.id }}" name="label" value="{{ subsection.label }}" required /></div></td>
           <td><select form="nav-section-{{ subsection.id }}" name="group_id">{% for target_group in navigation_groups %}<option value="{{ target_group.id }}" {% if target_group.id == group.id %}selected{% endif %}>{{ target_group.label }}</option>{% endfor %}</select></td>
           <td><div class="nav-sort-controls"><button type="button" class="nav-sort-up" aria-label="Move {{ subsection.label }} up">↑</button><button type="button" class="nav-sort-down" aria-label="Move {{ subsection.label }} down">↓</button></div><input type="hidden" form="nav-section-{{ subsection.id }}" name="display_order" value="{{ subsection.display_order }}" /></td>
           <td>
@@ -74,12 +95,11 @@
           </td>
           <td>
             <label><input form="nav-section-{{ subsection.id }}" type="checkbox" name="active" {% if subsection.active %}checked{% endif %} /> Active</label>
-            <label><input form="nav-layout-{{ group.id }}" type="radio" name="default_section_id" value="{{ subsection.id }}" {% if subsection.is_default %}checked{% endif %} {% if not subsection.active %}disabled{% endif %} /> Default for {{ group.label }}</label>
           </td>
           <td>{{ subsection.menu_items|length if subsection.collection_kind == 'catalog' else 'Automatic' }}</td>
           <td>
             <form id="nav-section-{{ subsection.id }}" method="post" action="{{ url_for('cafe.update_menu_navigation_section', section_id=subsection.id) }}" class="inline"><button type="submit">Save</button></form>
-            <form method="post" action="{{ url_for('cafe.delete_menu_navigation_section', section_id=subsection.id) }}" class="inline confirm-delete-form" data-confirm-message="Delete subcategory '{{ subsection.label }}'? Assigned items must be moved first."><button type="submit">Delete</button></form>
+            <form method="post" action="{{ url_for('cafe.delete_menu_navigation_section', section_id=subsection.id) }}" class="inline confirm-delete-form" data-confirm-message="Delete subcategory '{{ subsection.label }}'? Items stay in this category without a subcategory."><button type="submit">Delete</button></form>
           </td>
         </tr>
         {% else %}
@@ -87,9 +107,10 @@
         {% endfor %}
         </tbody>
       </table></div>
-      {% if group.sections %}<button type="submit" form="nav-layout-{{ group.id }}">Save Order &amp; Default</button><span class="nav-layout-status" data-group-id="{{ group.id }}" role="status"></span>{% endif %}
+      </details>
     </section>
     {% endfor %}
+    </div>
 
     <section class="panel">
       <h3>Add Subcategory</h3>
@@ -226,12 +247,13 @@
         </label>
         <label><input type="checkbox" name="customer_visible" {% if add_form.customer_visible %}checked{% endif %} /> Customer-facing item</label>
         <p class="muted full">Hours affect ordering, not menu browsing. Both means either configured window, not all day. Workstation hours still apply.</p>
-        <label>Menu Navigation Location
+        <label>Category / optional subcategory
           <select name="navigation_section_id" required>
-            <option value="">Select a subcategory</option>
+            <option value="">Select a category</option>
             {% for group, sections in catalog_navigation_groups %}
             <optgroup label="{{ group.label }}">
-              {% for subsection in sections %}<option value="{{ subsection.id }}" {% if add_form.navigation_section_id == (subsection.id|string) %}selected{% endif %}>{{ subsection.label }}</option>{% endfor %}
+              <option value="group:{{ group.id }}" {% if add_form.navigation_section_id == 'group:' ~ group.id %}selected{% endif %}>{{ group.label }} · No subcategory</option>
+              {% for subsection in sections if subsection.slug != '__direct__' %}<option value="{{ subsection.id }}" {% if add_form.navigation_section_id == (subsection.id|string) %}selected{% endif %}>{{ group.label }} / {{ subsection.label }}</option>{% endfor %}
             </optgroup>
             {% endfor %}
           </select>
@@ -260,6 +282,7 @@
         <label>Short Description <input name="short_description" maxlength="140" placeholder="One-line card text" value="{{ add_form.short_description }}" /></label>
         <label>Description <input name="description" value="{{ add_form.description }}" /></label>
         <label>Calories <input name="calories" type="number" min="0" value="{{ add_form.calories }}" /></label>
+                {% with profile=add_form %}{% include "_dish_fields.html" %}{% endwith %}
         <label>Price <input name="price" type="number" min="0" step="0.01" value="{{ add_form.price }}" required /></label>
         <label><input type="checkbox" name="has_size_variants" id="has_size_variants_new" {% if add_form.has_size_variants %}checked{% endif %} /> Item has multiple serving sizes</label>
         <div id="size_pricing_new" class="full {% if not add_form.has_size_variants %}hidden{% endif %}">
@@ -289,7 +312,7 @@
       {% endfor %}
       <div class="menu-sheet-scroll" tabindex="0" aria-label="Menu editor; scroll horizontally to see all fields">
         <div class="menu-sheet" role="table" aria-label="Editable menu items">
-          <div class="menu-sheet-header" role="row"><div role="columnheader">Item</div><div role="columnheader">Serving Hours</div><div role="columnheader">Customer-facing</div><div role="columnheader">Menu Location</div><div role="columnheader">Type</div><div role="columnheader">Workstation</div><div role="columnheader">Responsible Staff</div><div role="columnheader">Image URL</div><div role="columnheader">Upload Image</div><div role="columnheader">Short Description</div><div role="columnheader">Description</div><div role="columnheader">Calories</div><div role="columnheader">Price (₹)</div><div role="columnheader">Multiple Sizes</div><div role="columnheader">Size Prices</div><div role="columnheader">Available</div><div role="columnheader">Special</div><div role="columnheader">Actions</div></div>
+          <div class="menu-sheet-header" role="row"><div role="columnheader">Item</div><div role="columnheader">Serving Hours</div><div role="columnheader">Customer-facing</div><div role="columnheader">Menu Location</div><div role="columnheader">Type</div><div role="columnheader">Workstation</div><div role="columnheader">Responsible Staff</div><div role="columnheader">Image URL</div><div role="columnheader">Upload Image</div><div role="columnheader">Short Description</div><div role="columnheader">Description</div><div role="columnheader">Calories</div><div role="columnheader">Tags</div><div role="columnheader">Protein %</div><div role="columnheader">Carbs %</div><div role="columnheader">Fat %</div><div role="columnheader">Price (₹)</div><div role="columnheader">Multiple Sizes</div><div role="columnheader">Size Prices</div><div role="columnheader">Available</div><div role="columnheader">Special</div><div role="columnheader">Actions</div></div>
           {% for item in items %}
           <form method="post" action="{{ url_for('cafe.update_menu_item', item_id=item.id) }}" class="menu-item-edit-form menu-sheet-row" role="row" data-item-id="{{ item.id }}" enctype="multipart/form-data">
 <label>Name <input name="name" value="{{ item.name }}" required /><span>Hindi name (optional)</span><input name="hindi_name" maxlength="120" value="{{ item.hindi_name or '' }}" /></label>
@@ -298,14 +321,16 @@
                 </label>
                 <input type="hidden" name="visibility_present" value="1" />
                 <label><input type="checkbox" name="customer_visible" {% if item.customer_visible %}checked{% endif %} /> Customer-facing item</label>
-                <label>Menu Navigation Location
+                <label>Category / optional subcategory
                   <select name="navigation_section_id" required>
+                    {% if not item.navigation_section %}<option value="" selected>Choose category</option>{% endif %}
                     {% if item.navigation_section and (not item.navigation_section.active or not item.navigation_section.group.active or item.navigation_section.collection_kind != 'catalog') %}
                     <option value="{{ item.navigation_section_id }}" selected>{{ navigation_label(item) }} (current inactive location)</option>
                     {% endif %}
                     {% for group, sections in catalog_navigation_groups %}
                     <optgroup label="{{ group.label }}">
-                      {% for subsection in sections %}<option value="{{ subsection.id }}" {% if item.navigation_section_id == subsection.id %}selected{% endif %}>{{ subsection.label }}</option>{% endfor %}
+                      <option value="group:{{ group.id }}" {% if item.navigation_section and item.navigation_section.group_id == group.id and item.navigation_section.slug == '__direct__' %}selected{% endif %}>{{ group.label }} · No subcategory</option>
+              {% for subsection in sections if subsection.slug != '__direct__' %}<option value="{{ subsection.id }}" {% if item.navigation_section_id == subsection.id %}selected{% endif %}>{{ group.label }} / {{ subsection.label }}</option>{% endfor %}
                     </optgroup>
                     {% endfor %}
                   </select>
@@ -331,7 +356,8 @@
                 <label>Upload Image <input name="image_file" type="file" accept="image/*" /></label>
                 <label>Short Description <input name="short_description" maxlength="140" value="{{ item.short_description or '' }}" /></label>
                 <label>Description <input name="description" value="{{ item.description or '' }}" /></label>
-                <label>Calories <input name="calories" type="number" min="0" value="{{ item.calories or '' }}" /></label>
+                <label>Calories <input name="calories" type="number" min="0" value="{{ item.calories if item.calories is not none else '' }}" /></label>
+                {% with profile=item %}{% include "_dish_fields.html" %}{% endwith %}
                 <label>Price <input name="price" type="number" min="0" step="0.01" value="{{ item.price }}" required /></label>
                 <label><input type="checkbox" name="has_size_variants" {% if item.has_size_variants %}checked{% endif %} /> Item has multiple serving sizes</label>
                 <div class="full size-pricing-edit {% if not item.has_size_variants %}hidden{% endif %}">
@@ -414,7 +440,7 @@
       <p class="muted">Only items eligible for the current Breakfast or Regular serving window are shown here. Menu browsing remains unrestricted by serving hours.</p>
       <form method="get" class="grid grid-4">
         <input type="hidden" name="section" value="availability" />
-        <label>Menu Navigation Location
+        <label>Category / optional subcategory
           <select name="navigation_section_id">
             <option value="">All</option>
             {% for c in navigation_filter_options %}

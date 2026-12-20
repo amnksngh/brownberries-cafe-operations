@@ -1192,6 +1192,7 @@ def _menu_form_state_from_request():
         "short_description": form.get("short_description", "").strip(),
         "description": form.get("description", "").strip(),
         "calories": form.get("calories", "").strip(),
+        **{key: form.get(key, "") for key in ("dietary_tags","protein_pct","carbs_pct","fat_pct")},
         "price": form.get("price", "").strip(),
         "has_size_variants": True if form.get("has_size_variants") else False,
         "is_brownberries_special": True if form.get("is_brownberries_special") else False,
@@ -1237,7 +1238,7 @@ def _render_menu_page(active_menu_section: str = "catalog", add_form_state: dict
         (group, [section for section in group.sections if section.active and section.collection_kind == "catalog"])
         for group in navigation_groups if group.active
     ]
-    catalog_navigation_groups = [row for row in catalog_navigation_groups if row[1]]
+
     item_category_map = {}
     item_size_map = {}
     for item in items + deleted_items:
@@ -1976,6 +1977,40 @@ def _parse_size_pricing_from_values(form, prefix: str = ""):
     return pairs
 
 
+def _menu_destination(value):
+    # A private catalog bucket keeps category-only items compatible with reports.
+    if value.isdigit():
+        return db.session.get(MenuNavSection, int(value))
+    if not re.fullmatch(r"group:[0-9]{1,9}", value):
+        return None
+    group = db.session.get(MenuNavGroup, int(value.split(":")[1]))
+    if not group or not group.active:
+        return None
+    direct = next((s for s in group.sections if s.slug == "__direct__"), None)
+    if not direct:
+        direct = MenuNavSection(group=group, slug="__direct__", label="No subcategory",
+                                collection_kind="catalog", active=True, display_order=-1, is_default=False)
+        db.session.add(direct)
+        db.session.flush()
+    return direct
+
+
+def _menu_nutrition(item, form, prefix=""):
+    if _menu_form_has(form, "dietary_tags", prefix):
+        tags = _menu_form_value(form, "dietary_tags", prefix)
+        if len(tags) > 200:
+            return "Use up to 200 characters for tags."
+        item.dietary_tags = ", ".join(dict.fromkeys(t.strip() for t in tags.split(",") if t.strip())) or None
+    for key in ("protein_pct", "carbs_pct", "fat_pct"):
+        if not _menu_form_has(form, key, prefix):
+            continue
+        raw = _menu_form_value(form, key, prefix)
+        if raw and (not re.fullmatch(r"[0-9]{1,3}(?:[.][0-9]{1,2})?", raw) or float(raw) > 100):
+            return "Nutrient percentages must be between 0 and 100."
+        setattr(item, key, float(raw) if raw else None)
+    return None
+
+
 def _apply_menu_item_form_values(item: MenuItem, form, files, prefix: str = "") -> str | None:
     """Apply one menu editor's values and return a validation error, if any."""
     menu_type_id = _menu_form_value(form, "menu_type_id", prefix)
@@ -1997,11 +2032,11 @@ def _apply_menu_item_form_values(item: MenuItem, form, files, prefix: str = "") 
 
     if _menu_form_has(form, "navigation_section_id", prefix):
         navigation_section_id = _menu_form_value(form, "navigation_section_id", prefix)
-        section = MenuNavSection.query.get(int(navigation_section_id)) if navigation_section_id.isdigit() else None
+        section = _menu_destination(navigation_section_id)
         if not section or (section.id != item.navigation_section_id and (
             not section.active or not section.group.active or section.collection_kind != "catalog"
         )):
-            return f"Please select a valid menu navigation subcategory for {item.name}."
+            return f"Please select a valid menu location for {item.name}."
         item.navigation_section_id = section.id
 
     item_name = _menu_form_value(form, "name", prefix)
@@ -2030,6 +2065,9 @@ def _apply_menu_item_form_values(item: MenuItem, form, files, prefix: str = "") 
     if _menu_form_has(form, "short_description", prefix):
         item.short_description = short_description or None
 
+    nutrition_error = _menu_nutrition(item, form, prefix)
+    if nutrition_error:
+        return nutrition_error
     calories_raw = _menu_form_value(form, "calories", prefix)
     if _menu_form_has(form, "calories", prefix) and not calories_raw:
         item.calories = None
@@ -3205,17 +3243,14 @@ def menu():
         legacy_category = MenuCategory.query.filter(db.func.lower(MenuCategory.name) == "other").first()
         category_ids = [legacy_category.id]
         navigation_section_id_raw = request.form.get("navigation_section_id", "").strip()
-        navigation_section = (
-            MenuNavSection.query.get(int(navigation_section_id_raw))
-            if navigation_section_id_raw.isdigit() else None
-        )
+        navigation_section = _menu_destination(navigation_section_id_raw)
         if (
             not navigation_section
             or not navigation_section.active
             or not navigation_section.group.active
             or navigation_section.collection_kind != "catalog"
         ):
-            flash("Please select a valid menu navigation subcategory.", "error")
+            flash("Please select a valid menu location.", "error")
             return _render_menu_page("add_item", form_state)
         chef_user = None
         chef_user_id_raw = request.form.get("chef_user_id", "").strip()
@@ -3265,6 +3300,10 @@ def menu():
             is_brownberries_special=True if request.form.get("is_brownberries_special") else False,
             is_deleted=False,
         )
+        nutrition_error = _menu_nutrition(item, request.form)
+        if nutrition_error:
+            flash(nutrition_error, "error")
+            return _render_menu_page("add_item", form_state)
         if item.has_size_variants:
             size_pairs = _parse_size_pricing_from_form()
             if not size_pairs:
@@ -3401,6 +3440,31 @@ def _navigation_redirect():
     return redirect(url_for("cafe.menu", section="navigation"))
 
 
+@bp.route("/menu/navigation/order", methods=["POST"])
+@roles_required("admin", "manager")
+def save_menu_order():
+    body = request.get_json(silent=True)
+    layout = body.get("groups") if isinstance(body, dict) else None
+    groups = {g.id: g for g in MenuNavGroup.query.all()}
+    if not isinstance(layout, list) or len(layout) != len(groups):
+        return jsonify(error="Categories changed. Reload and try again."), 409
+    for rank, row in enumerate(layout, 1):
+        gid = row.get("id") if isinstance(row, dict) else None
+        if type(gid) is not int or gid not in groups:
+            return jsonify(error="Invalid category order."), 400
+        group = groups.pop(gid)
+        children = {s.id: s for s in group.sections if s.slug != "__direct__"}
+        ids = row.get("sections")
+        if (not isinstance(ids, list) or any(type(i) is not int for i in ids)
+                or len(ids) != len(children) or set(ids) != set(children)):
+            return jsonify(error="Subcategories changed. Reload and try again."), 409
+        group.display_order = rank * 10
+        for subrank, sid in enumerate(ids, 1):
+            children[sid].display_order = subrank * 10
+    db.session.commit()
+    return jsonify(ok=True)
+
+
 @bp.route("/menu/navigation/groups", methods=["POST"])
 @roles_required("admin", "manager")
 def add_menu_navigation_group():
@@ -3417,7 +3481,7 @@ def add_menu_navigation_group():
     )
     db.session.add(group)
     db.session.commit()
-    flash("Menu navigation category added. Add at least one subcategory to display it.", "success")
+    flash("Category added. Assign dishes directly or add subcategories.", "success")
     return _navigation_redirect()
 
 
@@ -3431,9 +3495,9 @@ def update_menu_navigation_group(group_id):
     if not label:
         flash("Main category name is required.", "error")
         return _navigation_redirect()
-    if (group.is_global_default or make_default) and not active:
-        flash("The global default category must remain active.", "error")
-        return _navigation_redirect()
+    if not active:
+        group.is_global_default = False
+        make_default = False
     group.label = label
     group.display_order = _safe_int(request.form.get("display_order"), group.display_order)
     group.active = active
@@ -3449,9 +3513,15 @@ def update_menu_navigation_group(group_id):
 @roles_required("admin", "manager")
 def delete_menu_navigation_group(group_id):
     group = MenuNavGroup.query.get_or_404(group_id)
-    if group.sections:
-        flash("Delete or move all subcategories before deleting this main category.", "error")
-        return _navigation_redirect()
+    assigned = [item for section in group.sections for item in section.menu_items]
+    if assigned:
+        target = _menu_destination(request.form.get("move_to", ""))
+        if not target or target.group_id == group.id or not target.active or not target.group.active or target.collection_kind != "catalog":
+            flash("Choose a different active category for all assigned items first.", "error")
+            return _navigation_redirect()
+        for item in assigned:
+            item.navigation_section = target
+        db.session.flush()
     if group.is_global_default:
         replacement = MenuNavGroup.query.filter(MenuNavGroup.id != group.id, MenuNavGroup.active.is_(True)).first()
         if not replacement:
@@ -3473,7 +3543,7 @@ def update_menu_navigation_layout(group_id):
         return jsonify(ok=False, error="Invalid navigation layout."), 400
     ids = payload.get("section_ids")
     default_id = payload.get("default_section_id")
-    sections = {section.id: section for section in group.sections}
+    sections = {section.id: section for section in group.sections if section.slug != "__direct__"}
     if (not isinstance(ids, list) or any(type(value) is not int for value in ids)
             or len(ids) != len(set(ids)) or set(ids) != set(sections)):
         return jsonify(ok=False, error="The subcategory list changed. Reload before saving."), 409
@@ -3502,7 +3572,7 @@ def add_menu_navigation_section():
         label=label,
         display_order=_safe_int(request.form.get("display_order"), 0),
         active=True,
-        is_default=not bool(group.sections),
+        is_default=not any(s.slug != "__direct__" for s in group.sections),
         collection_kind=kind,
     )
     db.session.add(section)
@@ -3515,6 +3585,8 @@ def add_menu_navigation_section():
 @roles_required("admin", "manager")
 def update_menu_navigation_section(section_id):
     section = MenuNavSection.query.get_or_404(section_id)
+    if section.slug == "__direct__":
+        return _navigation_redirect()
     group_id_raw = request.form.get("group_id", "").strip()
     target_group = MenuNavGroup.query.get(int(group_id_raw)) if group_id_raw.isdigit() else None
     label = request.form.get("label", "").strip()
@@ -3524,9 +3596,9 @@ def update_menu_navigation_section(section_id):
     if not label or not target_group or kind not in COLLECTION_KINDS:
         flash("Main category, subcategory name, and collection type are required.", "error")
         return _navigation_redirect()
-    if (section.is_default or make_default) and not active:
-        flash("A category's default subcategory must remain active.", "error")
-        return _navigation_redirect()
+    if not active:
+        section.is_default = False
+        make_default = False
     assigned_count = MenuItem.query.filter(MenuItem.navigation_section_id == section.id).count()
     if assigned_count and kind != "catalog":
         flash("Move assigned menu items before changing this to an automatic collection.", "error")
@@ -3571,14 +3643,22 @@ def update_menu_navigation_section(section_id):
 @roles_required("admin", "manager")
 def delete_menu_navigation_section(section_id):
     section = MenuNavSection.query.get_or_404(section_id)
+    if section.slug == "__direct__":
+        return _navigation_redirect()
     assigned_count = MenuItem.query.filter(MenuItem.navigation_section_id == section.id).count()
     if assigned_count:
-        flash(f"Move {assigned_count} assigned menu item(s) before deleting this subcategory.", "error")
-        return _navigation_redirect()
+        direct = _menu_destination(f"group:{section.group_id}")
+        if not direct:
+            flash("Activate the category or move its assigned items first.", "error")
+            return _navigation_redirect()
+        for item in list(section.menu_items):
+            item.navigation_section = direct
+        db.session.flush()
     if section.is_default:
         replacement = MenuNavSection.query.filter(
             MenuNavSection.group_id == section.group_id,
             MenuNavSection.id != section.id,
+            MenuNavSection.slug != "__direct__",
             MenuNavSection.active.is_(True),
         ).order_by(MenuNavSection.display_order, MenuNavSection.id).first()
         if replacement:

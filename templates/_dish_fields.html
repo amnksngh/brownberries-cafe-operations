@@ -1,0 +1,4 @@
+<label>Tags <input name="dietary_tags" maxlength="200" value="{{ profile.dietary_tags or '' }}" placeholder="Sugar-free, Protein rich"></label>
+{% for field, label in [('protein_pct','Protein'), ('carbs_pct','Carbs'), ('fat_pct','Fat')] %}
+<label>{{ label }} % <input type="number" min="0" max="100" step="0.01" name="{{ field }}" value="{{ profile[field] if profile[field] is defined and profile[field] is not none else '' }}"></label>
+{% endfor %}

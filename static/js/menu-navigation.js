@@ -29,125 +29,169 @@
     const clearButton = options.clearButton || null;
     const emptyResults = options.emptyResults || null;
     const itemSelector = options.itemSelector;
-    const scrollCue = root.querySelector("[data-menu-scroll-cue]");
-    const submenuRows = Array.from(root.querySelectorAll("[data-menu-submenu]"));
-    let activeGroup = root.dataset.defaultGroup || "food";
-    let activeSection = root.dataset.defaultSection || "starters";
-    let scrollCueFrame = null;
 
-    function currentToken() {
-      return `${activeGroup}:${activeSection}`;
+    const layout = JSON.parse(root.querySelector('.dish-layout').textContent);
+    const cards = [...document.querySelectorAll(itemSelector)];
+    const grid = cards[0]?.parentElement;
+    const trigger = root.querySelector('.items-trigger');
+    const sheet = root.querySelector('dialog');
+    const index = sheet.querySelector('.dish-index');
+    // Sticky headers use backdrop-filter, which anchors fixed children to the header.
+    const dock = document.getElementById('dock-menu-action');
+    if (dock) trigger.remove();
+    else document.body.append(trigger);
+    const nodes = [];
+    const remaining = new Set(cards);
+    const collections = [];
+    const tokens = new Map(cards.map(card=>[card,card.dataset.menuNav.split('|')]));
+    function node(tag,cls,text) {
+      const el = document.createElement(tag);
+      el.className=cls;
+      el.textContent=text;
+      return el;
     }
-
-    function syncScrollCue() {
-      scrollCueFrame = null;
-      const activeRow = submenuRows.find((row) => row.dataset.menuSubmenu === activeGroup);
-      if (!activeRow || !scrollCue) return;
-      const remaining = activeRow.scrollWidth - activeRow.clientWidth - activeRow.scrollLeft;
-      const visible = remaining > 6;
-      scrollCue.classList.toggle("is-visible", visible);
-      scrollCue.disabled = !visible;
-      scrollCue.setAttribute("aria-hidden", visible ? "false" : "true");
+    function jump(target) {
+      sheet.close();
+      document.activeElement?.blur();
+      requestAnimationFrame(()=>{
+        const top = () => Math.max(0,...[...document.querySelectorAll('.topbar,.qr-menu-header')]
+          .filter(el=>['sticky','fixed'].includes(getComputedStyle(el).position)).map(el=>el.getBoundingClientRect().bottom));
+        const align = () => window.scrollBy({top:target.getBoundingClientRect().top-top()-10,behavior:'instant'});
+        align();
+        window.setTimeout(align,240);
+      });
     }
-
-    function requestScrollCueSync() {
-      if (scrollCueFrame !== null) window.cancelAnimationFrame(scrollCueFrame);
-      scrollCueFrame = window.requestAnimationFrame(syncScrollCue);
+    function shortcut(label, count, sub, fn) {
+      const button = node('button',sub?'dish-child':'dish-parent',label);
+      button.type='button';
+      button.append(node('span','dish-count',String(count)));
+      button.onclick=fn;
+      index.append(button);
     }
-
-    function syncButtons() {
-      let activeSectionButton = null;
-      root.querySelectorAll("[data-menu-group]").forEach((button) => {
-        const active = button.dataset.menuGroup === activeGroup;
-        button.classList.toggle("active", active);
-        button.setAttribute("aria-selected", active ? "true" : "false");
-      });
-      root.querySelectorAll("[data-menu-submenu]").forEach((row) => {
-        const active = row.dataset.menuSubmenu === activeGroup;
-        row.classList.toggle("active", active);
-        row.hidden = !active;
-      });
-      root.querySelectorAll("[data-menu-section]").forEach((button) => {
-        const active = button.dataset.menuSectionGroup === activeGroup
-          && button.dataset.menuSection === activeSection;
-        button.classList.toggle("active", active);
-        button.setAttribute("aria-pressed", active ? "true" : "false");
-        if (active) activeSectionButton = button;
-      });
-      const activeRow = submenuRows.find((row) => row.dataset.menuSubmenu === activeGroup);
-      if (activeRow && activeSectionButton) {
-        const targetLeft = Math.max(0, activeSectionButton.offsetLeft - activeRow.offsetLeft - 12);
-        activeRow.scrollTo({ left: targetLeft, behavior: "auto" });
+    function group(label, sections) {
+      const all=sections.flatMap(s=>s.cards);
+      if(!all.length) return;
+      const title=node('h2','dish-heading',label);
+      title.append(node('span','dish-count',String(all.length)));
+      grid.append(title);
+      nodes.push([title,all]);
+      shortcut(label,all.length,false,()=>{reset();jump(title);});
+      for(const section of sections) {
+        if(section.label) {
+          const sub=node('h3','dish-subheading',section.label);
+          grid.append(sub);
+          nodes.push([sub,section.cards]);
+          shortcut(section.label,section.cards.length,true,()=>{reset();jump(sub);});
+        }
+        for(const card of section.cards) {
+          card.dataset.searchGroup=label+' '+section.label;
+          const img = card.querySelector('img.item-image');
+          if(img) {
+            const fallback=()=>{
+              img.replaceWith(node('div','item-image placeholder','Brownberries'));
+            };
+            img.addEventListener('error',fallback,{once:true});
+            if(img.complete && !img.naturalWidth) fallback();
+          }
+          const copy=card.querySelector('.item-short');
+          if(copy && copy.textContent.trim().length>100) {
+            const more=node('button','dish-read-more','Read more');
+            more.type='button';
+            more.setAttribute('aria-expanded','false');
+            copy.classList.add('dish-truncated');
+            copy.after(more);
+            more.onclick=()=>{
+              const short=copy.classList.toggle('dish-truncated');
+              more.textContent=short?'Read more':'Show less';
+              more.setAttribute('aria-expanded',String(!short));
+            };
+          }
+          grid.append(card);
+        }
       }
-      requestScrollCueSync();
     }
-
-    function syncSearchClear() {
-      clearButton?.classList.toggle("hidden", !(searchInput?.value || "").trim());
+    for(const g of layout) {
+      const sections=[];
+      for(const s of g.sections) {
+        const token=g.key+':'+s.key;
+        const matches=cards.filter(c=>tokens.get(c).includes(token));
+        if(s.kind!=='catalog') {
+          if(s.kind!=='all_items' && matches.length) collections.push({label:s.label,matches});
+          continue;
+        }
+        const rows=matches.filter(c=>remaining.delete(c));
+        if(rows.length) sections.push({label:s.key==='__direct__'?'':s.label,cards:rows});
+      }
+      group(g.label,sections);
     }
-
-    function applyFilters() {
-      const query = (searchInput?.value || "").trim().toLowerCase();
-      const token = currentToken();
-      let visibleCount = 0;
-      document.querySelectorAll(itemSelector).forEach((card) => {
-        const tokens = (card.dataset.menuNav || "").split("|").filter(Boolean);
-        const categories = (card.dataset.cats || "").split("|").filter(Boolean);
-        const blob = `${card.dataset.name || ""} ${card.dataset.short || ""} ${card.dataset.type || ""} ${categories.join(" ")}`;
-        const show = tokens.includes(token) && fuzzyMatch(query, blob);
-        card.style.display = show ? "" : "none";
-        if (show) visibleCount += 1;
-      });
-      emptyResults?.classList.toggle("hidden", visibleCount > 0);
-    }
-
-    root.addEventListener("click", (event) => {
-      const groupButton = event.target.closest("[data-menu-group]");
-      if (groupButton) {
-        activeGroup = groupButton.dataset.menuGroup;
-        activeSection = groupButton.dataset.defaultSection;
-        syncButtons();
+    group('Other items',[{label:'',cards:[...remaining]}]);
+    let selected=null;
+    const restore=node('button','dish-restore','');
+    restore.type='button';
+    restore.hidden=true;
+    restore.onclick=()=>{reset();jump(grid);};
+    grid?.before(restore);
+    if(collections.length) {
+      index.append(node('p','dish-extra','Collections'));
+      collections.forEach(c=>shortcut(c.label,c.matches.length,false,()=>{
+        reset();
+        selected=new Set(c.matches);
+        restore.textContent=c.label+' · Show all items ×';
+        restore.hidden=false;
         applyFilters();
-        return;
-      }
-      const sectionButton = event.target.closest("[data-menu-section]");
-      if (!sectionButton) return;
-      activeGroup = sectionButton.dataset.menuSectionGroup;
-      activeSection = sectionButton.dataset.menuSection;
-      syncButtons();
-      applyFilters();
-    });
-
-    scrollCue?.addEventListener("click", () => {
-      const activeRow = submenuRows.find((row) => row.dataset.menuSubmenu === activeGroup);
-      if (!activeRow) return;
-      activeRow.scrollTo({ left: activeRow.scrollWidth, behavior: "smooth" });
-      requestScrollCueSync();
-    });
-
-    searchInput?.addEventListener("input", () => {
-      syncSearchClear();
-      applyFilters();
-    });
-    clearButton?.addEventListener("click", () => {
-      searchInput.value = "";
-      syncSearchClear();
-      applyFilters();
-      searchInput.focus();
-    });
-    submenuRows.forEach((row) => row.addEventListener("scroll", requestScrollCueSync, { passive: true }));
-    window.addEventListener("resize", requestScrollCueSync, { passive: true });
-    if (window.ResizeObserver) {
-      const observer = new ResizeObserver(requestScrollCueSync);
-      observer.observe(root);
-      submenuRows.forEach((row) => observer.observe(row));
+        jump(restore);
+      }));
     }
-
-    syncButtons();
-    syncSearchClear();
+    function syncSearchClear() {
+      clearButton?.classList.toggle('hidden',!(searchInput?.value || '').trim());
+    }
+    function applyFilters() {
+      const query=(searchInput?.value||'').trim().toLowerCase();
+      let shown=0;
+      for(const card of cards) {
+        const d=card.dataset;
+        const blob=[d.name,d.short,d.type,d.cats,d.searchGroup,d.tags?.split(',').filter(s=>!s.trim().startsWith('#')).join(' ')].join(' ').toLowerCase();
+        const match=(!selected||selected.has(card)) && fuzzyMatch(query,blob);
+        card.style.display=match?'':'none';
+        if(match) shown++;
+      }
+      for(const [title,rows] of nodes) {
+        const count=rows.filter(c=>c.style.display!=='none').length;
+        title.hidden=!count;
+        const counter=title.querySelector('.dish-count');
+        if(counter) counter.textContent=count;
+      }
+      emptyResults?.classList.toggle('hidden',shown>0);
+      syncSearchClear();
+    }
+    function reset(){
+      if(searchInput) searchInput.value='';
+      selected=null;
+      restore.hidden=true;
+      applyFilters();
+    }
+    function openCategories() {
+      if (!cards.length || sheet.open) return;
+      sheet.showModal();
+      index.scrollTop=0;
+    }
+    if (dock) {
+      dock.setAttribute('aria-haspopup','dialog');
+      dock.querySelector('.qr-dock-meta').textContent='Categories';
+      dock.addEventListener('click',()=>{
+        // Let the ordering view reveal the menu before opening its dialog.
+        requestAnimationFrame(openCategories);
+      });
+    } else {
+      trigger.hidden=!cards.length;
+      trigger.onclick=openCategories;
+    }
+    sheet.querySelector('header button').onclick=()=>sheet.close();
+    sheet.onclick=e=>{if(e.target===sheet) sheet.close();};
+    searchInput?.addEventListener('input',applyFilters);
+    clearButton?.addEventListener('click',()=>{reset();searchInput?.focus();});
     applyFilters();
-    return { applyFilters, syncSearchClear };
+    return {applyFilters,syncSearchClear};
   }
-
-  window.BrownberriesMenuNavigation = { create };
-}());
+  window.BrownberriesMenuNavigation={create};
+})();

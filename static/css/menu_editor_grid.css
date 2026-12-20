@@ -1,7 +1,7 @@
 .menu-sheet-panel { min-width: 0; max-width: 100%; }
 .menu-sheet-scroll { max-width: 100%; overflow: auto; max-height: 72vh; border: 1px solid #dfd4c8; margin-top: 1rem; }
 .menu-sheet { width: max-content; }
-.menu-sheet-row, .menu-sheet-header { display: grid; grid-template-columns: 230px 190px 110px 230px 130px 170px 185px 185px 180px 220px 260px 95px 110px 100px 260px 90px 90px 145px; gap: 0; }
+.menu-sheet-row, .menu-sheet-header { display: grid; grid-template-columns: 230px 190px 110px 230px 130px 170px 185px 185px 180px 220px 260px 95px 220px 105px 105px 105px 110px 100px 260px 90px 90px 145px; gap: 0; }
 .menu-sheet .menu-sheet-row { padding: 0; margin: 0; border: 0; border-radius: 0; background: #fffdf9; }
 .menu-sheet-row > label, .menu-sheet-row > div, .menu-sheet-header > div { box-sizing: border-box; padding: 9px; border-right: 1px solid #e6ddd3; border-bottom: 1px solid #e6ddd3; min-width: 0; }
 .menu-sheet-header { position: sticky; top: 0; z-index: 4; background: #eee5d8; font-weight: 600; font-size: .85rem; }

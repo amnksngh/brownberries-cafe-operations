@@ -31,27 +31,22 @@
   <input type="hidden" name="table_id" id="selected-table-id-input" value="{{ selected_table_id or '' }}" />
 
   <section class="panel qr-menu-panel">
-    <div class="section-heading">
-      <div>
-        <p class="eyebrow">Menu</p>
-        <h3>Explore Brownberries</h3>
-      </div>
-      <p class="muted section-note">The same menu logic as QR ordering, tuned for quick staff entry.</p>
-    </div>
     <div class="item-grid qr-menu-grid" id="staff-items-grid">
       {% for item in menu_items %}
       {% set sizes = item_size_map.get(item.id, []) %}
       {% set item_cats = item_category_names_map.get(item.id, []) %}
       <article
         class="item-card staff-item-card"
-        data-menu-nav="{{ menu_navigation.item_tokens.get(item.id, [])|join('|') }}"
+        data-tags="{{ item.dietary_tags or '' }}" data-menu-nav="{{ menu_navigation.item_tokens.get(item.id, [])|join('|') }}"
         data-cats="{{ item_cats|map('lower')|join('|') }}"
         data-name="{{ item.name|lower }}"
         data-short="{{ (item.short_description or item.description or '')|lower }}"
         data-type="{{ (item.item_type or '')|lower }}"
         data-featured="{{ '1' if loop.index <= 10 else '0' }}"
       >
-        <div class="item-card-topline">
+        <div class="dish-copy">
+          <div class="item-card-topline">
+            {% include "_dish_tags.html" %}
           {% for badge in menu_navigation.item_badges.get(item.id, []) %}
           <span class="item-tag{% if badge == 'Brownberries Special' %} item-tag-featured{% endif %}">{{ badge }}</span>
           {% endfor %}
@@ -60,16 +55,17 @@
           {% endif %}
         </div>
         <h4 class="item-name">{{ item.name }}</h4>
-        {% if item.image_url %}
-        <img src="{{ item.image_url }}" alt="{{ item.name }}" class="item-image" loading="lazy" />
-        {% else %}
-        <div class="item-image placeholder">No Image</div>
-        {% endif %}
-        <p class="item-short">{{ item.short_description or item.description or "Freshly prepared at Brownberries Cafe." }}</p>
+          <p class="item-short">{{ item.short_description or item.description or "" }}</p>
         <div class="item-meta-row">
           <p class="item-price">₹<span class="item-price-value">{{ "%.2f"|format((sizes[0].price if (item.has_size_variants and sizes) else item.price) or 0) }}</span></p>
-          <p class="item-calories">Calories: {{ item.calories or "-" }}</p>
+          </div>
+          {% include "_dish_nutrients.html" %}
         </div>
+          {% if item.image_url %}
+        <img src="{{ item.image_url }}" alt="{{ item.name }}" class="item-image" loading="lazy" />
+        {% else %}
+        <div class="item-image placeholder" aria-hidden="true">Brownberries</div>
+        {% endif %}
         <label class="parcel-row">
           <input type="checkbox" class="parcel-checkbox" />
           Parcel (+₹20 each)
@@ -84,10 +80,10 @@
           </select>
         </label>
         {% else %}
-        <div class="size-row muted"><span>Serving Size/Options</span><span>Standard</span></div>
+
         {% endif %}
         <div class="item-actions">
-          <button type="button" class="desc-btn" data-name="{{ item.name }}" data-description="{{ item.description or 'No description available.' }}">View Description</button>
+          <button {% if not item.description or not item.short_description or item.description == item.short_description %}hidden{% endif %} type="button" class="desc-btn" data-name="{{ item.name }}" data-description="{{ item.description or 'No description available.' }}">More details</button>
           <div class="quick-add-row">
             <div class="qty-control">
               <button type="button" class="qty-btn" data-role="minus">-</button>

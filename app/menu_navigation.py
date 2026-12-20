@@ -31,6 +31,7 @@ MENU_GROUPS = (
 
 COLLECTION_KINDS = {
     "catalog": "Catalog subcategory",
+    "tag": "Offer collection (matches a dish tag)",
     "most_popular": "Most Popular (automatic)",
     "specials": "Brownberries Specials (automatic)",
     "new_additions": "New Additions (automatic)",
@@ -239,6 +240,7 @@ def build_menu_navigation(
         item.id for item in sorted(items, key=lambda row: (-int(frequency.get(row.id, 0)), (row.name or "").lower()))[:10]
         if int(frequency.get(item.id, 0)) > 0
     }
+    offers = [s for s in config["section_by_id"].values() if s["kind"] == "tag"]
     item_tokens, item_badges, counts = {}, {}, {}
     for item in items:
         assigned = config["section_by_id"].get(getattr(item, "navigation_section_id", None))
@@ -250,6 +252,10 @@ def build_menu_navigation(
             permanent_token = candidate if candidate in config["catalog_by_token"] else None
         tokens = [permanent_token] if permanent_token else []
         tokens.extend(config["collection_tokens"].get("all_items", []))
+        tags = {t.strip().casefold() for t in (getattr(item, "dietary_tags", "") or "").split(",") if t.strip().startswith("#")}
+        for section in offers:
+            if "#" + section["label"].strip().casefold() in tags:
+                tokens.append(f"{section['group_key']}:{section['key']}")
         badges = []
         if item.id in popular_ids:
             tokens.extend(config["collection_tokens"].get("most_popular", [])); badges.append("Most Popular")
@@ -266,7 +272,7 @@ def build_menu_navigation(
 
     groups = []
     for group in config["groups"]:
-        sections = [{"id": row.get("id"), "key": row["key"], "label": row["label"],
+        sections = [{"id": row.get("id"), "key": row["key"], "label": row["label"], "kind": row.get("kind", "catalog"),
                      "count": counts.get(f"{group['key']}:{row['key']}", 0)} for row in group["sections"]]
         populated = [row for row in sections if row["count"] > 0]
         if not populated: continue

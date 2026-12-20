@@ -1,0 +1,6 @@
+<div class="dish-nutrients">
+  {% if item.calories is not none %}<span>{{ item.calories }} kcal</span>{% endif %}
+  {% for label, val in [('Protein',item.protein_pct), ('Carbs',item.carbs_pct), ('Fat',item.fat_pct)] if val is not none %}
+  <span>{{ label }} {{ '%g'|format(val) }}%</span>
+  {% endfor %}
+</div>
