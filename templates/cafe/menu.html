@@ -19,7 +19,7 @@
 
   <div class="library-content">
     {% if active_menu_section == 'navigation' %}
-    <script defer src="{{ url_for('static', filename='js/menu_navigation_editor.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='js/menu_navigation_editor.js', v='scroll1') }}"></script>
     <style>
       .nav-sort-wrap { overflow-x: auto; max-width: 100%; margin-top: 1rem; }
       .nav-sort-table { margin: 0; }
@@ -302,7 +302,7 @@
     {% endif %}
 
     {% if active_menu_section == 'items' %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/menu_editor_grid.css') }}" />
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/menu_editor_grid.css', v='scroll1') }}" />
     <section class="panel menu-sheet-panel">
       <div class="menu-items-toolbar"><div><h3>Menu Items</h3><p class="muted">Edit cells directly. Scroll sideways for more fields. Save each row or all changed items, including rows hidden by search.</p></div><div class="menu-items-save-all"><span class="menu-grid-dirty-status muted" role="status">No unsaved changes</span><button type="button" class="menu-grid-save-all" disabled>Save All</button></div></div>
       <label>Search Items <input id="menu-grid-search" placeholder="Name, menu location, type or workstation" /></label>

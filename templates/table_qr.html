@@ -683,7 +683,7 @@
   </div>
 </div>
 
-<script src="{{ url_for('static', filename='js/menu-navigation.js') }}"></script>
+<script src="{{ url_for('static', filename='js/menu-navigation.js', v='scroll1') }}"></script>
 <script>
   const isPreview = {{ "true" if is_preview else "false" }};
   const initialQrSuccessToast = {{ qr_success_toast|tojson if qr_success_toast else "null" }};
