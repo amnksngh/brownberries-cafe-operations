@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{% block content %}
+{% macro fields(action) %}
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="action" value="{{ action }}">
+{% if p %}<input type="hidden" name="id" value="{{ p.id }}">{% endif %}
+{% endmacro %}
+{% macro money(amount) %}₹{{ "%.2f"|format(amount / 100) }}{% endmacro %}
+<style>
+.partner-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.65rem}
+.partner-workspace{display:grid;grid-template-columns:220px minmax(0,1fr);gap:1rem;align-items:start}
+.partner-sidebar{position:sticky;top:1rem;display:grid;gap:.35rem;padding:.75rem;background:#f7f1ea;border:1px solid #ded4c9;border-radius:12px}
+.partner-sidebar a{padding:.7rem .8rem;border-radius:8px;color:#543424;text-decoration:none}
+.partner-sidebar a:hover,.partner-sidebar a.current{background:#214e40;color:white}
+.partner-content{min-width:0}
+@media(max-width:700px){.partner-workspace{grid-template-columns:1fr}.partner-sidebar{position:static;display:flex;overflow:auto;white-space:nowrap}.partner-sidebar a{flex:0 0 auto}}
+.partner-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));gap:1rem}
+.partner-list article{border:1px solid #ded4c9;border-radius:12px;padding:1rem;overflow-wrap:anywhere}
+.partner-list img{width:155px;display:block;margin:auto}
+.partner-actions button{width:auto}
+.partner-list input{width:100%;min-width:0}
+</style>
+<div class="partner-workspace" data-section="{{ active_section }}">
+<aside class="partner-sidebar" aria-label="Business partner sections">
+<a class="{{ 'current' if active_section=='performance' else '' }}" href="{{ url_for('.manage',section='performance',id=p.id if p else None) }}">Partner Statistics</a>
+<a class="{{ 'current' if active_section=='settings' else '' }}" href="{{ url_for('.manage',section='settings',id=p.id if p else None) }}">Edit Partner Info</a>
+<a class="{{ 'current' if active_section=='locations' else '' }}" href="{{ url_for('.manage',section='locations',id=p.id if p else None) }}">Partner QRs</a>
+<a class="{{ 'current' if active_section=='coupons' else '' }}" href="{{ url_for('.manage',section='coupons',id=p.id if p else None) }}">Create Discount Coupon</a>
+<a class="{{ 'current' if active_section=='new' else '' }}" href="{{ url_for('.manage',section='new') }}">Add New Partner</a>
+</aside>
+<div class="partner-content">
+{% if active_section != 'new' %}
+<section class="panel">
+<h2>{{ {'performance':'Partner Statistics','settings':'Edit Partner Info','locations':'Partner QRs','coupons':'Create Discount Coupon'}[active_section] }}</h2>
+{% if businesses %}
+<form method="get" action="{{ url_for('.manage',section=active_section) }}" class="partner-actions">
+<label>Business partner<select name="id" onchange="this.form.requestSubmit()" style="max-width:100%">
+{% for b in businesses %}<option value="{{ b.id }}" {{ 'selected' if b.id==p.id }}>{{ b.name }}{{ ' · Paused' if not b.active }}</option>{% endfor %}
+</select></label><noscript><button>Open partner</button></noscript>
+</form>
+{% else %}<p>No businesses registered yet. <a href="{{ url_for('.manage',section='new') }}">Add New Partner</a></p>{% endif %}
+</section>
+{% endif %}
+{% if active_section=='new' or (p and active_section=='settings') %}
+<section class="panel" id="settings" data-partner-section="settings">
+<h3>{{ p.name if p else 'Add New Partner' }}</h3>
+<form method="post" class="grid">{{ fields('save' if p else 'create') }}
+<div class="partner-list">
+<label>Business name<input required name="name" maxlength="40" value="{{ p.name if p else '' }}"></label>
+<label>Delivery address<input required name="address" maxlength="190" value="{{ p.address if p else '' }}"></label>
+<label>Partner contact and phone<input required name="contact" maxlength="80" value="{{ p.contact if p else '' }}"></label>
+<label>Commission (%)<input name="commission" required type="number" step=".01" min="0" max="100" value="{{ p.commission/100 if p else 10 }}"></label>
+<label>Delivery fee per order (₹)<input name="fee" required type="number" step=".01" min="0" max="10000" value="{{ p.fee/100 if p else 0 }}"></label>
+<label>Primary guest coupon<select name="kind" id="discount-kind">
+{% for key,label in [('none','None'),('flat','Flat ₹'),('percent','Percentage'),('conditional','Flat ₹ above a minimum')] %}
+<option value="{{ key }}" {{ 'selected' if p and p.kind==key }}>{{ label }}</option>{% endfor %}</select></label>
+<label id="value-field">Discount value (₹ or %)<input type="number" name="units" min="0" step=".01" value="{{ p.units/100 if p else 0 }}"></label>
+<label id="limit-field">Discount applies only above (₹)<input type="number" name="threshold" step=".01" min="0" value="{{ p.threshold/100 if p else 0 }}"></label>
+</div>
+<p>Guests can order at any amount. A ₹2,000 threshold gives no discount at or below ₹2,000. Delivery fees do not count towards eligibility.</p>
+<link rel="stylesheet" href="{{ url_for('static',filename='vendor/leaflet/leaflet.css') }}">
+<style>
+#partner-map {height:320px;min-width:0;isolation:isolate;border-radius:12px}
+#partner-map .partner-pin span{display:block;width:26px;height:26px;border:4px solid white;background:#bb4124;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 2px 6px #0007}
+#partner-map[hidden],#partner-directions[hidden],#load-pin-map[hidden],#value-field[hidden],#limit-field[hidden]{display:none!important}
+</style>
+<h3>Delivery entrance</h3>
+<div class="partner-list">
+<label>Latitude<input type="number" step="any" min="-90" max="90" id="partner-lat" name="latitude" value="{{ p.latitude if p and p.latitude is not none else '' }}"></label>
+<label>Longitude<input type="number" step="any" min="-180" max="180" id="partner-lng" name="longitude" value="{{ p.longitude if p and p.longitude is not none else '' }}"></label>
+</div>
+<div class="partner-actions"><button type="button" id="load-pin-map">Choose on map</button><button type="button" id="clear-partner-pin">Clear pin</button><a id="partner-directions" hidden target="_blank" rel="noopener">Check in Google Maps</a></div>
+<p>Click the map to place the pin, then drag it to the entrance. <span id="pin-status" role="status"></span></p>
+<div id="partner-map" hidden></div>
+<script defer src="{{ url_for('static',filename='vendor/leaflet/leaflet.js') }}"></script>
+<script defer src="{{ url_for('static',filename='js/partner-map.js') }}"></script>
+<p>Discounts round down to whole rupees. Commission applies to food after the discount, excluding delivery. Changes apply to new orders only.</p>
+<label><input type="checkbox" name="multiple" {{ 'checked' if p and p.multiple }}> Allow room and other QR codes in addition to Reception</label>
+<label><input type="checkbox" name="active" {{ 'checked' if not p or p.active }}> Accept partner orders</label>
+<button>{{ 'Save settings' if p else 'Register and create Reception QR' }}</button></form>
+</section>
+<script>
+const kind=document.getElementById('discount-kind');
+kind.onchange=()=>{
+ document.getElementById('value-field').hidden=kind.value==='none';
+ document.getElementById('limit-field').hidden=kind.value!=='conditional';
+};
+kind.onchange();
+</script>
+{% elif p and active_section=='coupons' %}
+{% include 'cafe/_partner_offers.html' %}
+{% elif p and active_section=='locations' %}
+<section class="panel" id="locations" data-partner-section="locations"><h3>Delivery locations</h3>
+<form method="post" class="grid">{{ fields('location') }}
+<label>Locations · one QR per line, up to 24 characters per name
+<textarea name="label" required rows="4" style="display:block;width:100%;box-sizing:border-box" placeholder="Room 201&#10;Room 202&#10;Lobby"></textarea></label>
+{% if not p.multiple %}<label><input required type="checkbox" name="enable_multiple"> Enable additional QRs for this partner. Previously enabled room links will also resume.</label>{% endif %}
+<button>Generate QRs</button></form>
+{% if not p.active %}<p>Partner orders are paused. Enable them in Edit Partner Info to activate links.</p>{% endif %}
+<div class="partner-list">
+{% for loc in p.locations %}
+<article><strong>{{ p.name }} · {{ loc.label }}</strong>
+{% if loc.enabled %}<img loading="lazy" src="{{ url_for('.qr',loc_id=loc.id) }}" alt="{{ loc.label }} QR">
+<div class="partner-actions"><a href="{{ loc.link }}" target="_blank" rel="noopener">Open menu</a>
+<a href="{{ url_for('.qr',loc_id=loc.id,download=1) }}">Download PNG</a></div>
+<input readonly aria-label="Share link" value="{{ loc.link }}" onclick="this.select()">
+{% else %}<p>{{ 'Paused' if not loc.active else 'Disabled by partner settings' }}</p>{% endif %}
+<div class="partner-actions">
+<form method="post">{{ fields('toggle') }}<input type="hidden" name="loc" value="{{ loc.id }}"><button>{{ 'Pause link' if loc.active else 'Resume link' }}</button></form>
+<button type="button" data-replace="{{ loc.id }}" data-label="{{ p.name }} · {{ loc.label }}" data-code="{{ loc.slug }}">Replace QR</button>
+<button type="button" data-delete="{{ loc.id }}" data-label="{{ p.name }} · {{ loc.label }}" data-code="{{ loc.slug }}" style="background:#982920;color:white">Delete QR</button>
+</div></article>{% endfor %}</div></section>
+<dialog id="replace-qr" aria-labelledby="replace-title" style="max-width:min(85vw,400px);border:0;border-radius:14px;padding:1.5rem">
+<h3 id="replace-title">Replace QR for <span></span>?</h3>
+<p>The old link and all printed copies will permanently stop working. Download and print the new QR after replacement.</p>
+<form method="post" class="partner-actions">{{ fields('rotate') }}
+<input type="hidden" name="loc"><input type="hidden" name="confirm_slug">
+<button type="button" autofocus>Cancel</button><button type="submit" style="background:#982920;color:white">Confirm replacement</button>
+</form></dialog>
+<dialog id="delete-qr" aria-labelledby="delete-title" style="max-width:min(85vw,400px);border:0;border-radius:14px;padding:1.5rem">
+<h3 id="delete-title">Delete QR for <span></span>?</h3>
+<p>This removes the location and permanently disables its link and printed copies. Existing orders and reports will be kept.</p>
+<form method="post" class="partner-actions">{{ fields('delete_qr') }}
+<input type="hidden" name="loc"><input type="hidden" name="confirm_slug">
+<button type="button" autofocus>Cancel</button><button type="submit" style="background:#982920;color:white">Confirm deletion</button>
+</form></dialog>
+<script>
+for (const operation of ['replace','delete']) {
+  const dialog = document.getElementById(operation+'-qr');
+  dialog.querySelector('button[type=button]').onclick = () => dialog.close();
+  document.querySelectorAll('[data-'+operation+']').forEach(button => {
+    button.onclick = () => {
+      dialog.querySelector('span').textContent = button.dataset.label;
+      dialog.querySelector('[name=loc]').value = button.dataset[operation];
+      dialog.querySelector('[name=confirm_slug]').value = button.dataset.code;
+      dialog.showModal();
+    };
+  });
+}
+</script>
+{% elif p and active_section=='performance' %}
+{% include "cafe/_partner_report.html" %}
+<section class="panel" id="ledger"><h3>Commission ledger · All settled orders</h3>
+<p>Earned <b>{{ money(earned) }}</b> &nbsp; Paid <b>{{ money(paid) }}</b> &nbsp; Outstanding <b>{{ money(earned-paid) }}</b></p>
+<p>Record a payout only after paying the partner. This does not transfer money or withdraw cash.</p>
+<div style="overflow:auto"><table><thead><tr><th>Order</th><th>Food</th><th>Discount</th><th>Delivery</th><th>Collected</th><th>Commission</th><th>Payout</th></tr></thead><tbody>
+{% for o,r in records %}{% set d=o.partner_data %}<tr><td>{{ o.display_code }}<br>{{ local_time(o.paid_at, '%d %b %Y %H:%M') }} IST</td><td>{{ money(d.food) }}</td><td>{{ money(d.discount) }}</td><td>{{ money(d.fee) }}</td><td>{{ money(d.due) }}</td><td>{{ money(d.earned) }} ({{ d.commission/100 }}%)</td>
+<td>{% if r %}Paid · {{ r.reference }} · {{ local_time(r.recorded_at, '%d %b %Y %H:%M') }} IST{% elif d.earned %}<form method="post" onsubmit="return confirm('Confirm this commission has already been paid?')">{{ fields('payout') }}<input type="hidden" name="order" value="{{ o.id }}"><input required maxlength="100" placeholder="Payment reference" name="reference"><button>Record paid</button></form>{% else %}—{% endif %}</td></tr>
+{% else %}<tr><td colspan="7">No settled deliveries yet.</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endif %}
+</div></div>
+{% endblock %}

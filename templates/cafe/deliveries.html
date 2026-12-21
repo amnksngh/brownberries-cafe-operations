@@ -16,17 +16,18 @@
     </tr>
     {% for order in orders %}
     <tr>
-      <td>#{{ order.id }}</td>
+      <td>#{{ order.display_code or order.id }}</td>
       <td>
         <strong>{{ order.delivery_customer_name or "-" }}</strong><br />
         <span class="muted">{{ order.delivery_customer_mobile or "-" }}</span>
       </td>
       <td>
+        {% if order.partner_data %}<strong>{{ order.destination_label }}</strong><br>{% endif %}
         {{ order.delivery_address or "-" }}
       </td>
       <td>{{ order.status }}</td>
       <td>
-        {% if order.delivery_lat and order.delivery_lng %}
+        {% if order.delivery_lat is not none and order.delivery_lng is not none %}
         <a
           class="button-link"
           href="https://www.google.com/maps/dir/?api=1&origin={{ cafe_lat }},{{ cafe_lng }}&destination={{ order.delivery_lat }},{{ order.delivery_lng }}&travelmode=driving"

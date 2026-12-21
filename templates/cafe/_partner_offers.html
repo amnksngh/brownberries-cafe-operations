@@ -1,0 +1,20 @@
+<section class="panel" id="coupons">
+<h2>Guest coupons</h2>
+<p>Guests can apply one offer in their cart. Leaving the coupon blank charges the regular price. The threshold only controls eligibility, never whether guests can order.</p>
+{% if p.kind!='none' %}<p><a href="{{ url_for('.manage',section='settings',id=p.id) }}">Partner offer</a> · {{ p.units/100 }}{{ '%' if p.kind=='percent' else ' ₹' }} off{% if p.threshold %} above ₹{{ p.threshold/100 }}{% endif %} · Edit under settings</p>{% endif %}
+{% for offer in [none] + (p.offers|list) %}
+<details {{ "open" if not offer }} style="padding:.8rem;border-top:1px solid #e1d7ce">
+<summary style="cursor:pointer"><strong>{% if offer %}{{ offer.name }} · {{ offer.units/100 }}{{ '%' if offer.kind=='percent' else ' ₹' }} off{% if offer.threshold %} above ₹{{ offer.threshold/100 }}{% endif %} · {{ 'Active' if offer.active else 'Paused' }}{% else %}+ Create coupon{% endif %}</strong></summary>
+<form method="post" class="grid">{{ fields('offer') }}
+{% if offer %}<input type="hidden" name="offer_id" value="{{ offer.id }}">{% endif %}
+<div class="partner-list">
+<label>Coupon name<input name="coupon" required maxlength="40" placeholder="WELCOME10" value="{{ offer.name if offer else '' }}"></label>
+<label>Discount type<select name="kind"><option value="flat">Flat ₹</option><option value="percent" {{ 'selected' if offer and offer.kind=='percent' }}>Percentage</option></select></label>
+<label>Discount value<input name="units" type="number" step=".01" min=".01" required value="{{ offer.units/100 if offer else '' }}"></label>
+<label>Apply when food exceeds (₹) <input name="threshold" type="number" step=".01" min="0" value="{{ offer.threshold/100 if offer else 0 }}">0 means any food subtotal.</label>
+</div>
+<label><input type="checkbox" name="enabled" {{ 'checked' if not offer or offer.active }}> Active</label>
+<button>{{ 'Save coupon' if offer else 'Create coupon' }}</button></form>
+</details>
+{% endfor %}
+</section>

@@ -1974,7 +1974,16 @@ def profile_document(doc_type):
 def table_qr_page():
     slug = (_query_arg_case_insensitive("slug") or "").strip()
     is_preview = (request.args.get("preview") or "").strip() in ["1", "true", "yes"]
-    table = CafeTable.query.filter_by(qr_slug=slug, active=True).first() if slug else None
+    partner_checkout = None
+    if slug.startswith("partner-"):
+        from .partners import location_for, guest_context
+        loc = location_for(slug)
+        partner_checkout = guest_context(loc)
+        table = CafeTable(id=-loc.id, qr_slug=slug, name=f"{loc.partner.name} / {loc.label}",
+                          service_charge_opt_out_requested=True)
+        is_preview = False
+    else:
+        table = CafeTable.query.filter_by(qr_slug=slug, active=True).first() if slug else None
     if not table:
         table = CafeTable.query.filter_by(active=True).order_by(CafeTable.id.asc()).first()
     if not table:
@@ -2032,7 +2041,7 @@ def table_qr_page():
 
     table_orders = []
     staff_call_cooldown_remaining = 0
-    if table:
+    if table and not partner_checkout:
         today_start, today_end = _current_ist_day_bounds_utc_naive()
         table_orders = (
             CafeOrder.query.options(joinedload(CafeOrder.order_items).joinedload(CafeOrderItem.menu_item))
@@ -2062,6 +2071,7 @@ def table_qr_page():
         staff_call_cooldown_remaining=staff_call_cooldown_remaining,
         service_charge_rate=service_charge_rate,
         service_charge_enabled=not bool(getattr(table, "service_charge_opt_out_requested", False)),
+        partner_checkout=partner_checkout,
         qr_success_toast=qr_success_toast,
         hide_staff_nav=True,
     )

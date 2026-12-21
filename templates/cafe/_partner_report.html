@@ -1,0 +1,30 @@
+{% set t=report.totals %}
+<section class="panel" id="performance">
+<h2>{{ p.name }} · Performance</h2>
+<form method="get" action="{{ url_for('.manage',section='performance') }}" class="partner-actions">
+<input type="hidden" name="id" value="{{ p.id }}">
+<label>From<input type="date" name="start" required value="{{ report.start }}"></label>
+<label>Through<input type="date" name="end" required value="{{ report.end }}"></label>
+<button>Show period</button><a href="{{ url_for('.manage',id=p.id,section='performance') }}">This month</a>
+</form>
+<p class="muted">Settled orders by payment date in IST. Outstanding commission reflects payouts recorded so far for these orders.</p>
+<div class="partner-list">
+{% for title,amount in [('Orders',t.count),('Collected',money(t.due)),('Average order',money((t.due/t.count) if t.count else 0)),('Food before discount',money(t.food)),('Guest savings',money(t.discount)),('Delivery fees',money(t.fee)),('Commission earned',money(t.earned)),('Commission outstanding',money(t.earned-t.paid)),('Collected less commission',money(t.due-t.earned))] %}
+<article><div class="muted">{{ title }}</div><strong style="font-size:1.35rem">{{ amount }}</strong></article>
+{% endfor %}
+</div>
+{% if t.count %}
+<h3>Daily collections</h3>
+<div style="max-height:280px;overflow:auto">
+{% for day,r in report.days|dictsort %}
+<div style="display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:.3rem 0">
+<span>{{ day.strftime('%d %b %y') }}</span><div style="background:#eee8df"><div style="height:14px;background:#256955;width:{{ r.sales * 100 / report.peak }}%"></div></div><b>{{ money(r.sales) }}</b></div>
+{% endfor %}</div>
+{% for label,group in [('Location',report.locations),('Coupon',report.coupons)] %}
+<h3>By {{ label|lower }}</h3><div style="overflow-x:auto"><table>
+<thead><tr><th>{{ label }}</th><th>Orders</th><th>Collected</th><th>Discounts</th><th>Commission</th></tr></thead><tbody>
+{% for key,row in group.items() %}<tr><td>{{ key }}</td><td>{{ row.count }}</td><td>{{ money(row.sales) }}</td><td>{{ money(row.discount) }}</td><td>{{ money(row.earned) }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endfor %}
+{% else %}<p>No settled orders in this period.</p>{% endif %}
+</section>

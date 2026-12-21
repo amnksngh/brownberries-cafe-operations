@@ -281,9 +281,9 @@
 
       <section class="receipt-meta">
         {% if order.payment_type == 'Swiggy' %}<div><strong>Swiggy #{{ order.payment_reference }}</strong></div>{% if order.status != 'paid' %}<div>Order copy / payment pending</div>{% endif %}{% endif %}
-        <div><strong>Order IDs</strong>{% for settled_order in receipt_orders %}#{{ settled_order.daily_sequence or settled_order.id }}{% if not loop.last %}, {% endif %}{% endfor %}</div>
+        <div><strong>Order IDs</strong>{% for settled_order in receipt_orders %}#{{ settled_order.daily_sequence or settled_order.id }}{{ settled_order.partner_suffix }}{% if not loop.last %}, {% endif %}{% endfor %}</div>
         <div><strong>Internal Refs</strong>{% for settled_order in receipt_orders %}{{ settled_order.display_code or settled_order.id }}{% if not loop.last %}, {% endif %}{% endfor %}</div>
-        <div><strong>Table</strong>{{ "For Delivery" if order.is_delivery else (order.table.name if order.table else "-") }}</div>
+        <div><strong>{{ 'Delivery' if order.partner_data else 'Table' }}</strong>{{ order.destination_label }}{% if order.partner_data %}<br>{{ order.delivery_address }}{% endif %}</div>
         <div><strong>Status</strong>{{ "Unsettled Preview" if is_preview else order.status|replace("_", " ")|title }}</div>
         <div><strong>Paid</strong>{{ "Not settled" if is_preview else (paid_at_display or "-") }}</div>
         <div><strong>Payment</strong>{{ "Not selected" if is_preview else (order.payment_type or "-") }}</div>
@@ -353,6 +353,9 @@
         {% for field,label in [('discount','Discount'),('restaurant_tax','Restaurant GST'),('platform_tax','Swiggy GST')] %}
         <div class="totals-row"><span>{{ label }}</span><strong>{{ '-' if field=='discount' else '' }}&#8377;{{ '%.2f'|format(swiggy_bill[field]) }}</strong></div>
         {% endfor %}
+        {% endif %}
+        {% if order.partner_data and order.partner_data.discount %}
+        <div class="totals-row"><span>Guest discount {{ order.partner_data.coupon }}</span><strong>−₹{{ "%.2f"|format(order.partner_data.discount/100) }}</strong></div>
         {% endif %}
         {% if coupon_discount %}
         <div class="totals-row"><span style="overflow-wrap:anywhere">Coupon {{ coupon_code }}</span><strong>−₹{{ "%.2f"|format(coupon_discount) }}</strong></div>

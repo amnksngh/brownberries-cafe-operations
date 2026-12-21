@@ -132,7 +132,9 @@ from .sms_gateway import send_sms_from_config
 from .staff_lifecycle import retire_staff_account
 from .rulebook import ensure_rulebook_default, next_rulebook_version
 
+from .partners import bp as partners_bp, price_partner_order, receipt_token, check_receipt_access
 bp = Blueprint("cafe", __name__, url_prefix="/cafe")
+bp.register_blueprint(partners_bp)
 
 DEFAULT_ROLE_OPTIONS = (
     "owner",
@@ -1102,7 +1104,7 @@ def _format_internal_order_code(order: CafeOrder | None, seq: int | None = None)
         return "-"
     local_day = _order_local_date(order)
     running_seq = int(seq if seq is not None else (order.daily_sequence or order.id or 0))
-    return f"BB-{_order_channel_code(order)}-{local_day.strftime('%y%m%d')}-{running_seq:04d}"
+    return f"BB-{_order_channel_code(order)}-{local_day.strftime('%y%m%d')}-{running_seq:04d}{order.partner_suffix}"
 
 
 def _format_pickup_number(order: CafeOrder | None, compact: bool = False) -> str:
@@ -1110,8 +1112,8 @@ def _format_pickup_number(order: CafeOrder | None, compact: bool = False) -> str
         return "-"
     running_seq = int(order.daily_sequence or order.id or 0)
     if compact:
-        return f"{running_seq}"
-    return f"{_order_channel_code(order)}{running_seq:03d}"
+        return f"{running_seq}{order.partner_suffix}"
+    return f"{_order_channel_code(order)}{running_seq:03d}{order.partner_suffix}"
 
 
 def _normalize_single_order_code(order: CafeOrder, seq: int | None = None):
@@ -1845,15 +1847,15 @@ def _serialize_order(order: CafeOrder):
         "pickup_no": _format_pickup_number(order),
         "pickup_no_compact": _format_pickup_number(order, compact=True),
         "table_id": order.table_id,
-        "table": "For Delivery" if order.is_delivery else (order.table.name if order.table else "-"),
+        "table": order.destination_label,
         "status": order.status,
         "payment_type": order.payment_type or "-",
         "payment_breakdown": payment_breakdown,
         "total_amount": round(order.total_amount, 2),
         "is_delivery": bool(order.is_delivery),
-        "delivery_customer_name": order.delivery_customer_name,
-        "delivery_customer_mobile": order.delivery_customer_mobile,
-        "delivery_address": order.delivery_address,
+        "delivery_customer_name": None if order.partner_data else order.delivery_customer_name,
+        "delivery_customer_mobile": None if order.partner_data else order.delivery_customer_mobile,
+        "delivery_address": None if order.partner_data else order.delivery_address,
         "delivery_map_url": order.delivery_map_url,
         "packaging_charge": round(order.packaging_charge or 0, 2),
         "delivery_distance_km": round(order.delivery_distance_km or 0, 2),
@@ -2401,6 +2403,8 @@ def _recalculate_order_totals(order: CafeOrder):
         if (oi.approval_status or "pending") == "rejected":
             continue
         line_total += float(oi.unit_price or 0) * int(oi.quantity or 0)
+        if order.partner_data:
+            continue
         if order.is_delivery:
             packaging_charge += 20.0 * int(oi.quantity or 0)
         elif oi.is_parcel:
@@ -2409,6 +2413,11 @@ def _recalculate_order_totals(order: CafeOrder):
     order.service_tax_amount = 0.0
     order.gst_amount = 0.0
     order.cst_amount = 0.0
+    if order.partner_data:
+        order.partner_data = price_partner_order(order.partner_data, round(line_total * 100))
+        order.delivery_charge = order.partner_data["fee"] / 100 if order.partner_data["food"] else 0
+        order.total_amount = order.partner_data["due"] / 100
+        return
     order.total_amount = round(line_total + order.packaging_charge + float(order.delivery_charge or 0), 2)
 
 
@@ -2449,7 +2458,8 @@ def _apply_recipe_inventory_deduction(order: CafeOrder):
 
 def _receipt_link_for_order(order: CafeOrder) -> str:
     base = (current_app.config.get("PUBLIC_BASE_URL") or request.host_url.rstrip("/")).rstrip("/")
-    return f"{base}/cafe/receipt/{order.id}"
+    link = f"{base}/cafe/receipt/{order.id}"
+    return link + "?ticket=" + receipt_token(order) if order.partner_data else link
 
 
 def _parse_cash_denominations(raw: str | None) -> dict[str, int]:
@@ -2693,6 +2703,7 @@ def create_cafe_order(
     delivery_lat: float | None = None,
     delivery_lng: float | None = None,
     delivery_map_url: str | None = None,
+    partner_data=None,
 ):
     if not line_items:
         return None
@@ -2712,6 +2723,7 @@ def create_cafe_order(
         payment_type=payment_type,
         payment_reference=payment_reference,
         is_delivery=is_delivery,
+        partner_data=partner_data,
         delivery_customer_name=delivery_customer_name,
         delivery_customer_mobile=delivery_customer_mobile,
         delivery_address=delivery_address,
@@ -2724,6 +2736,8 @@ def create_cafe_order(
     db.session.add(order)
     db.session.flush()
     _normalize_single_order_code(order, daily_seq)
+    if partner_data:
+        order.table.name = f"{order.destination_label} · {order.id}"
 
     for row in line_items:
         if len(row) == 5:
@@ -2753,7 +2767,7 @@ def create_cafe_order(
 
     delivery_distance_km = 0.0
     delivery_charge = 0.0
-    if is_delivery and delivery_lat is not None and delivery_lng is not None:
+    if is_delivery and not partner_data and delivery_lat is not None and delivery_lng is not None:
         cafe_lat = 25.207989477704068
         cafe_lng = 80.87374457551877
         direct_km = _haversine_km(cafe_lat, cafe_lng, float(delivery_lat), float(delivery_lng))
@@ -2761,7 +2775,7 @@ def create_cafe_order(
         delivery_charge = round(delivery_distance_km * 5.0, 2)
 
     order.delivery_distance_km = delivery_distance_km
-    order.delivery_charge = delivery_charge
+    order.delivery_charge = partner_data["fee"] / 100 if partner_data else delivery_charge
     _recalculate_order_totals(order)
     _refresh_order_status_from_items(order)
     _apply_recipe_inventory_deduction(order)
@@ -2803,7 +2817,7 @@ def home():
     )
     return render_template(
         "cafe/home.html",
-        tables=CafeTable.query.count(),
+        tables=CafeTable.query.filter(~CafeTable.qr_slug.startswith("dispatch-")).count(),
         open_orders=CafeOrder.query.filter(
             CafeOrder.status.notin_(["paid", "cancelled"]),
             CafeOrder.created_at >= today_start,
@@ -3158,13 +3172,15 @@ def tables():
         db.session.commit()
         flash("Table added.", "success")
         return redirect(url_for("cafe.tables"))
-    return render_template("cafe/tables.html", tables=CafeTable.query.order_by(CafeTable.name).all())
+    return render_template("cafe/tables.html", tables=CafeTable.query.filter(~CafeTable.qr_slug.startswith("dispatch-")).order_by(CafeTable.name).all())
 
 
 @bp.route("/tables/<int:table_id>/delete", methods=["POST"])
 @roles_required("admin", "manager")
 def delete_table(table_id):
     table = CafeTable.query.get_or_404(table_id)
+    if table.qr_slug.startswith("dispatch-"):
+        return Response("Delivery record", 409)
     db.session.delete(table)
     db.session.commit()
     flash("Table deleted.", "success")
@@ -3175,6 +3191,8 @@ def delete_table(table_id):
 @roles_required("admin", "manager")
 def update_table(table_id):
     table = CafeTable.query.get_or_404(table_id)
+    if table.qr_slug.startswith("dispatch-"):
+        return Response("Delivery record", 409)
     table.name = request.form["name"].strip()
     table.seating_capacity = int(request.form["seating_capacity"])
     table.metadata_note = request.form.get("metadata_note", "").strip() or None
@@ -4174,6 +4192,7 @@ def _render_orders_view(kiosk_mode: bool = False, access_key: str = ""):
         if blocked:
             return blocked
         selected_table_id = int(request.form["table_id"])
+        CafeTable.query.filter_by(id=selected_table_id, active=True).first_or_404()
         cutoff_message = _order_cutoff_message("staff")
         if cutoff_message:
             flash(cutoff_message, "error")
@@ -4412,7 +4431,7 @@ def _approve_order_impl(order_id: int, next_url: str = ""):
     if kot_lines:
         from .models import CafeKitchenTicket
         ticket = CafeKitchenTicket(token=secrets.token_urlsafe(32), order_id=order.id,
-            contents_json=json.dumps(dict(table=order.table.name if order.table else 'Delivery',
+            contents_json=json.dumps(dict(table=order.destination_label if order.partner_data else (order.table.name if order.table else 'Delivery'),
                 order_id=_format_pickup_number(order), reference=order.display_code or str(order.id),
                 approved_at=_format_ist(datetime.utcnow(), '%d %b %Y, %I:%M %p'),
                 kind='ADD ITEMS' if CafeKitchenTicket.query.filter_by(order_id=order.id).first() else 'NEW KITCHEN ORDER',
@@ -4526,7 +4545,7 @@ def _clear_table_orders_impl(table_id: int, next_url: str = ""):
     orders = CafeOrder.query.filter(
         CafeOrder.table_id == table.id,
         CafeOrder.status.notin_(["paid", "cancelled"]),
-        CafeOrder.created_at >= day_start,
+        (CafeOrder.created_at >= day_start) | (CafeOrder.partner_data["partner_id"].as_integer().isnot(None)),
         CafeOrder.created_at < day_end,
     ).all()
     orders = [order for order in orders if order.id in selected_order_ids]
@@ -4538,6 +4557,10 @@ def _clear_table_orders_impl(table_id: int, next_url: str = ""):
         flash("Select at least one approved order to settle.", "error")
         return redirect(next_url or url_for("cafe.cashier", table_id=table.id, tab="running"))
     tax_flags = _selected_tax_flags()
+    if any(o.partner_data for o in payable_orders):
+        if request.form.get("coupon_id") or len(payable_orders) != 1:
+            return Response("Partner orders settle separately without coupons.", 409)
+        tax_flags["apply_service_charge"] = False
     settlement_breakdowns = _settlement_tax_breakdowns(payable_orders, flags=tax_flags)
     coupon_id = request.form.get("coupon_id", "").strip()
     coupon = None
@@ -4661,6 +4684,8 @@ def _move_table_orders_impl(table_id: int, next_url: str = ""):
     if blocked:
         return blocked
     source_table = CafeTable.query.get_or_404(table_id)
+    if source_table.qr_slug.startswith("dispatch-"):
+        return Response("Partner destinations cannot be moved.",409)
     if source_table.metadata_note == 'internal:swiggy':
         return Response('Cannot move marketplace orders.',409)
     target_table_id = request.form.get("target_table_id", type=int)
@@ -5049,6 +5074,10 @@ def _render_cashier_view(kiosk_mode: bool = False, access_key: str = ""):
     today_day_end = _utc_naive_from_ist(datetime.combine(today_ist + timedelta(days=1), time.min))
     tax_settings = _tax_settings()
     tables = CafeTable.query.filter_by(active=True).order_by(CafeTable.name).all()
+    # Do not strand an unpaid late-night delivery at the IST date boundary.
+    in_window = CafeOrder.created_at >= day_start
+    if selected_date == today_ist:
+        in_window = in_window | CafeOrder.partner_data["partner_id"].as_integer().isnot(None)
     running_orders = (
         CafeOrder.query.options(
             joinedload(CafeOrder.table),
@@ -5056,12 +5085,13 @@ def _render_cashier_view(kiosk_mode: bool = False, access_key: str = ""):
         )
         .filter(
             CafeOrder.status.notin_(["paid", "cancelled"]),
-            CafeOrder.created_at >= day_start,
+            in_window,
             CafeOrder.created_at < day_end,
         )
         .order_by(CafeOrder.created_at.asc())
         .all()
     )
+    tables.extend(order.table for order in running_orders if order.partner_data)
     running_map = {}
     for order in running_orders:
         entry = running_map.setdefault(
@@ -5102,7 +5132,7 @@ def _render_cashier_view(kiosk_mode: bool = False, access_key: str = ""):
         running_table_ids = [t.id for t in tables if running_map.get(t.id, {}).get("count", 0) > 0]
         table_id = running_table_ids[0] if running_table_ids else tables[0].id
     selected_table = CafeTable.query.get(table_id) if table_id else None
-    target_tables = [table for table in tables if not selected_table or table.id != selected_table.id]
+    target_tables = [table for table in tables if table.active and (not selected_table or table.id != selected_table.id)]
     total_sale_today = (
         db.session.query(db.func.coalesce(db.func.sum(CafeOrder.total_amount), 0))
         .filter(
@@ -5128,7 +5158,7 @@ def _render_cashier_view(kiosk_mode: bool = False, access_key: str = ""):
             ).filter(
                 CafeOrder.table_id == selected_table.id,
                 CafeOrder.status.notin_(["paid", "cancelled"]),
-                CafeOrder.created_at >= day_start,
+                in_window,
                 CafeOrder.created_at < day_end,
             )
             .order_by(CafeOrder.created_at.asc())
@@ -5235,6 +5265,8 @@ def _render_cashier_view(kiosk_mode: bool = False, access_key: str = ""):
         cash_counter_snapshot=_cash_counter_snapshot(),
         total_sale_today=round(float(total_sale_today), 2),
         all_orders=all_orders,
+        partner_tickets={str(o.id): receipt_token(o) for o in [*all_orders, latest_settled_order]
+                         if o and o.partner_data and o.status == "paid"} if kiosk_mode else {},
         all_order_groups=all_order_groups,
         all_order_time_map=all_order_time_map,
         all_orders_payload=all_orders_payload,
@@ -5366,6 +5398,7 @@ def public_receipt(order_id):
         joinedload(CafeOrder.table),
         joinedload(CafeOrder.order_items).joinedload(CafeOrderItem.menu_item),
     ).get_or_404(order_id)
+    check_receipt_access(order)
     if order.status != "paid":
         return Response(
             "Settle the table first to generate the final receipt. Use the table bill preview before payment.",
@@ -5576,6 +5609,7 @@ def public_settlement_feedback(order_id):
         joinedload(CafeOrder.table),
         joinedload(CafeOrder.order_items).joinedload(CafeOrderItem.menu_item),
     ).get_or_404(order_id)
+    check_receipt_access(order)
     if order.status != "paid":
         flash("Feedback is available after settlement.", "error")
         return redirect(url_for("main.table_qr_page", slug=order.table.qr_slug) if order.table else url_for("main.public_home"))
@@ -5689,6 +5723,9 @@ def _edit_order_items_impl(order_id: int, next_url: str = ""):
 @bp.route("/table-order", methods=["POST"])
 def table_order():
     slug = (request.form.get("slug") or "").strip()
+    if slug.startswith("partner-"):
+        from .partners import checkout
+        return checkout(slug)
     table = CafeTable.query.filter_by(qr_slug=slug, active=True).first()
     if not table:
         flash("Invalid table QR.", "error")
@@ -6405,6 +6442,8 @@ def update_order_status(order_id):
 def _update_order_status_impl(order_id: int, next_url: str = ""):
     order = CafeOrder.query.get_or_404(order_id)
     new_status = request.form["status"]
+    if order.partner_data and (new_status == "paid" or order.status in ("paid", "pending_approval")):
+        return Response("Use the cashier approval and settlement workflow.", 409)
     if new_status == 'cancelled' or order.status == 'cancelled':
         flash('Use Cashier Desk > Edit Order to cancel items with a reason and kitchen notification. Cancelled orders cannot be reopened.', 'error')
         return redirect(next_url or url_for('cafe.kitchen_display'))
@@ -6442,6 +6481,8 @@ def update_order_item_status(item_id):
 def _update_order_item_status_impl(item_id: int, next_url: str = ""):
     item = CafeOrderItem.query.options(joinedload(CafeOrderItem.order).joinedload(CafeOrder.order_items)).get_or_404(item_id)
     order = item.order
+    if order.partner_data and order.status in ("paid", "cancelled"):
+        return Response("This delivery is closed.", 409)
     new_status = (request.form.get("status") or "").strip().lower()
     if new_status not in ITEM_PREP_STATUSES:
         flash("Invalid item status.", "error")
@@ -9599,7 +9640,14 @@ def export_stats():
     ws3.append([])
     kpi = payload["summary"]
     ws3.append(["Total Sales", kpi["revenue"]["total_sales"]])
+    partners_sheet = wb.create_sheet("Partner deliveries")
+    partners_sheet.append(["Business", "Orders", "Net sales", "Guest discounts", "Commission"])
+    for business in kpi["partners"]:
+        partners_sheet.append([business[key] for key in ("name", "orders", "sales", "discounts", "commission")])
+        partners_sheet.cell(partners_sheet.max_row, 1).data_type = "s"
     ws3.append(["Coupon Discounts", kpi["revenue"]["coupon_discounts"]])
+    for key in ("partner_sales", "partner_count", "partner_discounts", "partner_commission"):
+        ws3.append([key.replace("_", " ").title(), kpi["revenue"][key]])
     ws3.append(["Total Orders", kpi["revenue"]["total_orders"]])
     ws3.append(["Average Order Value", kpi["revenue"]["average_order_value"]])
     ws3.append(["Total Payments Collected", kpi["payments"]["total_collected"]])
@@ -10282,7 +10330,7 @@ def _parse_stats_filters(args):
     if sales_source not in {row["value"] for row in _stats_sales_source_options()}:
         sales_source = "all"
     order_type = (args.get("orderType") or "all").strip().lower()
-    if order_type not in ["all", "dine_in", "takeaway", "online_order"]:
+    if order_type not in ["all", "dine_in", "takeaway", "online_order", "partner"]:
         order_type = "all"
     category = (args.get("category") or "all").strip()
     return {
@@ -10305,6 +10353,8 @@ def _menu_item_category_names_for_stats(item: MenuItem, category_map: dict[int, 
 
 
 def _order_type_key(order: CafeOrder, approved_items):
+    if order.partner_data:
+        return "partner"
     if order.is_delivery:
         return "online_order"
     if approved_items and all(bool(x.is_parcel) for x in approved_items):
@@ -10317,6 +10367,7 @@ def _order_type_label(key):
         "dine_in": "Dine In",
         "takeaway": "Takeaway",
         "online_order": "Online Order",
+        "partner": "Partner delivery",
     }.get(key, "Dine In")
 
 
@@ -10429,7 +10480,9 @@ def _build_stats_payload(filters, use_cache=True):
                 extra = order.total_amount - all_line_subtotal - float(order.gst_amount or 0)
             redemption = order.coupon_redemption
             discount = round(redemption.amount_paise * ratio) / 100 if redemption else 0
-            matched_total = max(0, round(matched_subtotal + (extra * ratio) - discount, 2))
+            partner = order.partner_data or {}
+            guest_discount = round(partner.get("discount", 0) * ratio) / 100
+            matched_total = max(0, round(matched_subtotal + (extra * ratio) - discount - guest_discount, 2))
             filtered.append(
                 {
                     "order": order,
@@ -10439,6 +10492,8 @@ def _build_stats_payload(filters, use_cache=True):
                     "matched_subtotal": matched_subtotal,
                     "matched_total": matched_total,
                     "coupon_discount": discount,
+                    "guest_discount": guest_discount,
+                    "commission": round(partner.get("earned", 0) * ratio) / 100,
                     "ratio": ratio,
                 }
             )
@@ -10464,7 +10519,7 @@ def _build_stats_payload(filters, use_cache=True):
     unique_item_ids = set()
     item_stats = {}
     orders_payload = []
-    order_type_counts = {"dine_in": 0, "takeaway": 0, "online_order": 0}
+    order_type_counts = {"dine_in": 0, "takeaway": 0, "online_order": 0, "partner": 0}
     bucket_sales = {}
     bucket_orders = {}
     station_trend_buckets = {slug: {} for slug in station_slugs}
@@ -10581,7 +10636,7 @@ def _build_stats_payload(filters, use_cache=True):
                 "id": order.id,
                 "code": order.display_code or _format_internal_order_code(order),
                 "pickup_no": _format_pickup_number(order),
-                "table": "For Delivery" if order.is_delivery else (order.table.name if order.table else "-"),
+                "table": order.destination_label,
                 "order_type": row["order_type"],
                 "order_type_label": _order_type_label(row["order_type"]),
                 "sales_source_mix": mix_label,
@@ -10856,12 +10911,27 @@ def _build_stats_payload(filters, use_cache=True):
             }
         )
 
+    partner_rows = {}
+    for row in filtered_orders:
+        partner = row["order"].partner_data
+        if not partner:
+            continue
+        business = partner_rows.setdefault(partner["partner_id"], dict(
+            name=partner["business"], orders=0, sales=0, discounts=0, commission=0))
+        business["orders"] += 1
+        for field, source in (("sales", "matched_total"), ("discounts", "guest_discount"), ("commission", "commission")):
+            business[field] = round(business[field] + row[source], 2)
     summary = {
+        "partners": list(partner_rows.values()),
         "payments": summarize_payments(
             filtered_orders, allocated=(sales_source != "all" or selected_category != "all")
         ),
         "revenue": {
             "total_sales": round(total_sales, 2),
+            "partner_sales": round(sum(r["matched_total"] for r in filtered_orders if r["order"].partner_data), 2),
+            "partner_count": sum(1 for r in filtered_orders if r["order"].partner_data),
+            "partner_discounts": round(sum(r["guest_discount"] for r in filtered_orders), 2),
+            "partner_commission": round(sum(r["commission"] for r in filtered_orders), 2),
             "coupon_discounts": round(sum(r["coupon_discount"] for r in filtered_orders), 2),
             "total_orders": total_orders,
             "average_order_value": round(avg_order_value, 2),

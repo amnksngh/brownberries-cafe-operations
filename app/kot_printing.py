@@ -147,7 +147,7 @@ def record_order_edit(order, before, kitchen_before, reason, table_before=None):
             kind = 'REVISED ORDER - REPLACES QUEUED'
             lines = [dict(x, action='PREPARE', current=x['quantity']) for x in kitchen_after]
     ticket = CafeKitchenTicket(token=secrets.token_urlsafe(32), order_id=order.id,
-        contents_json=json.dumps(dict(table=order.table.name if order.table else 'Delivery',
+        contents_json=json.dumps(dict(table=order.destination_label if order.partner_data else (order.table.name if order.table else 'Delivery'),
             order_id=_format_pickup_number(order), reference=order.display_code or str(order.id),
             approved_at=_format_ist(datetime.utcnow(), '%d %b %Y, %I:%M %p'),
             kind=kind, sequence=len(previous_tickets)+1, reason=reason, protocol=2, items=lines)))

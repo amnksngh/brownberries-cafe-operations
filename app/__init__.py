@@ -50,6 +50,7 @@ from .models import (
 def _ensure_sqlite_schema_columns():
     # Lightweight forward-compatible schema patching for SQLite deployments without migrations.
     column_specs = {
+        "partner": {"latitude": "FLOAT", "longitude": "FLOAT"},
         "manual_attendance": {"first_half": "VARCHAR(2)", "second_half": "VARCHAR(2)"},
         "kot_print_station": {"hindi_enabled": "BOOLEAN NOT NULL DEFAULT 0"},
         "menu_item": {
@@ -164,6 +165,7 @@ def _ensure_sqlite_schema_columns():
             "cst_amount": "FLOAT NOT NULL DEFAULT 0",
             "daily_sequence": "INTEGER",
             "display_code": "TEXT",
+            "partner_data": "JSON",
             "paid_at": "DATETIME",
             "payment_breakdown_json": "TEXT",
             "settlement_group_id": "TEXT",

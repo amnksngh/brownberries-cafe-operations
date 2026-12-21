@@ -25,7 +25,8 @@
   document.getElementById('receipt-print-yes').onclick = () => {
     prompt.close();
     const receipt = {{ url_for('cafe.public_receipt', order_id=0)|tojson }}.replace(/0$/, orderId);
-    window.open(`${receipt}?format=thermal&print=1`, '_blank', 'noopener');
+    const ticket = ({{ partner_tickets|default({})|tojson }})[orderId];
+    window.open(`${receipt}?format=thermal&print=1${ticket ? "&ticket="+encodeURIComponent(ticket) : ""}`, '_blank', 'noopener');
   };
   prompt.showModal();
 })();

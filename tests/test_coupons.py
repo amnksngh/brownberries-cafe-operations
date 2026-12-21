@@ -21,12 +21,16 @@ class CouponTests(unittest.TestCase):
         self.assertAlmostEqual(sum(r['grand_total'] for r in rows),290)
         with self.assertRaises(ValueError):
             allocate_discount(flat,[dict(grand_total=0.05)])
+        flat.units = 1199
+        self.assertEqual(allocate_discount(flat,[dict(grand_total=100)]),[1500])
+        with self.assertRaises(ValueError):
+            allocate_discount(flat,[dict(grand_total=15)])
         percent=new_coupon(dict(code='save',kind='percent',value='10'),1)
-        for gross, paise in [(10.05,100),(99.99,900),(100,1000),(9.99,0),(457.50,4500)]:
+        for gross, paise in [(10.05,500),(99.99,1000),(100,1000),(9.99,0),(457.50,4500)]:
             row=dict(grand_total=gross)
             self.assertEqual(allocate_discount(percent,[row]),[paise])
             self.assertAlmostEqual(row['grand_total'],gross-paise/100)
-        self.assertEqual(allocate_discount(percent,[dict(grand_total=15),dict(grand_total=15)]),[150,150])
+        self.assertEqual(allocate_discount(percent,[dict(grand_total=15),dict(grand_total=15)]),[250,250])
 
     def test_checkout(self):
         with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -81,7 +85,7 @@ class CouponTests(unittest.TestCase):
             with app.app_context():
                 self.assertEqual(CouponRedemption.query.count(),0)
                 self.assertEqual(db.session.get(CafeOrder,ids[0]).status,'open')
-            pay(ids[:2],pct,100,payment_row_count=2,payment_type_2='Card Tap',payment_amount_2=89,apply_service_charge='1')
+            pay(ids[:2],pct,100,payment_row_count=2,payment_type_2='Card Tap',payment_amount_2=85,apply_service_charge='1')
             pay(ids[2:3],flat,90)
             login(aid)
             client.post(url,data=dict(csrf='csrf',action='disable',id=flat))
@@ -94,14 +98,14 @@ class CouponTests(unittest.TestCase):
                 from flask import g
                 g.current_user=db.session.get(User,aid)
                 orders=[db.session.get(CafeOrder,i) for i in ids]
-                self.assertEqual([o.total_amount for o in orders],[94.5,94.5,90,100])
+                self.assertEqual([o.total_amount for o in orders],[92.5,92.5,90,100])
                 self.assertEqual(CouponRedemption.query.count(),3)
                 receipt=_render_public_receipt(orders[:2],is_preview=False)
                 self.assertIn('SAVE10',receipt)
-                self.assertIn('21.00',receipt)
+                self.assertIn('25.00',receipt)
                 summary=_build_stats_payload(_parse_stats_filters({}),use_cache=False)['summary']
-                self.assertEqual(summary['revenue']['coupon_discounts'],31)
-                self.assertEqual(summary['revenue']['total_sales'],369)
-                self.assertEqual(summary['payments']['total_collected'],379)
+                self.assertEqual(summary['revenue']['coupon_discounts'],35)
+                self.assertEqual(summary['revenue']['total_sales'],365)
+                self.assertEqual(summary['payments']['total_collected'],375)
                 db.session.remove()
                 db.engine.dispose()

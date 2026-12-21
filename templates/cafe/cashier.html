@@ -49,7 +49,7 @@
         href="{% if kiosk_mode %}{{ url_for('cafe.reception_kiosk', access_key=kiosk_access_key, tab='running', table_id=t.id) }}{% else %}{{ url_for('cafe.cashier', tab='running', table_id=t.id) }}{% endif %}"
         class="cashier-table-box cashier-table-box-compact {% if selected_table and selected_table.id == t.id %}selected{% endif %} {% if running.count > 0 %}running{% endif %}"
       >
-        <strong>{{ t.name }}</strong>
+        <strong style="overflow-wrap:anywhere">{{ t.name }}</strong>
         <span>{{ running.count }} order(s)</span>
         <span>₹{{ "%.0f"|format(running.total) }}</span>
         {% if running.count > 0 %}
@@ -90,6 +90,17 @@
     <h3>{{ selected_table.name }} - Unpaid Orders</h3>
     <p><strong>Total Pending:</strong> {{ "%.2f"|format(table_total) }}</p>
   </div>
+  {% set partner_delivery = selected_table.qr_slug.startswith('dispatch-') %}
+  {% if partner_delivery %}
+    {% for order in unpaid_orders %}
+    <div class="panel"><h3>Deliver to {{ order.destination_label }}</h3>
+    <p>{{ order.delivery_address }} · {{ order.delivery_customer_name }} · <a href="tel:{{ order.delivery_customer_mobile }}">{{ order.delivery_customer_mobile }}</a></p>
+    <p>Food ₹{{ "%.2f"|format(order.partner_data.food/100) }} · Guest discount −₹{{ "%.2f"|format(order.partner_data.discount/100) }} · Delivery ₹{{ "%.2f"|format(order.delivery_charge) }}</p>
+    {% if order.delivery_lat is not none and order.delivery_lng is not none %}<p><a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination={{ order.delivery_lat }},{{ order.delivery_lng }}">Directions to delivery pin</a></p>{% endif %}
+    {% if order.partner_data.coupon %}<p>Coupon · {{ order.partner_data.coupon }}</p>{% endif %}
+    <b>Collect ₹{{ "%.2f"|format(order.total_amount) }} before settlement</b></div>
+    {% endfor %}
+  {% else %}
   <form method="post" action="{% if kiosk_mode %}{{ url_for('cafe.reception_kiosk_move_table_orders', access_key=kiosk_access_key, table_id=selected_table.id) }}{% else %}{{ url_for('cafe.move_table_orders', table_id=selected_table.id) }}{% endif %}" class="cashier-move-form">
     <input type="hidden" name="next" value="{{ current_cashier_url }}" />
     <div class="cashier-move-grid">
@@ -99,7 +110,7 @@
           {% for order in unpaid_orders %}
           <label class="cashier-move-order-chip">
             <input type="checkbox" name="order_ids" value="{{ order.id }}" />
-            <span>#{{ order.daily_sequence or order.id }} • ₹{{ "%.2f"|format(order.total_amount) }} • {{ running_order_time_map.get(order.id, "-") }}</span>
+            <span>#{{ order.daily_sequence or order.id }}{{ order.partner_suffix }} • ₹{{ "%.2f"|format(order.total_amount) }} • {{ running_order_time_map.get(order.id, "-") }}</span>
           </label>
           {% else %}
           <span class="muted">No active orders to move.</span>
@@ -118,6 +129,7 @@
       <button type="submit" {% if not unpaid_orders %}disabled{% endif %}>Move Orders</button>
     </div>
   </form>
+  {% endif %}
   <div style="overflow:auto">
     <table>
       <thead>
@@ -126,7 +138,7 @@
       <tbody>
         {% for order in unpaid_orders %}
         <tr>
-          <td>#{{ order.daily_sequence or order.id }}<br /><small>{{ order.display_code or order.id }}</small></td>
+          <td>#{{ order.daily_sequence or order.id }}{{ order.partner_suffix }}<br /><small>{{ order.display_code or order.id }}</small></td>
           <td>{{ running_order_time_map.get(order.id, "-") }}</td>
           <td>{{ order.status }}</td>
           <td>
@@ -209,10 +221,11 @@
     <input type="hidden" name="next" value="{{ current_cashier_url }}" />
     <input type="hidden" name="payment_row_count" id="payment-row-count" value="1" />
     <input type="hidden" name="tax_controls_present" value="1" />
-    <div class="grid cashier-tax-toggle-grid">
+    {% if not partner_delivery %}<div class="grid cashier-tax-toggle-grid">
       <label><input type="checkbox" id="apply-service-charge" name="apply_service_charge" value="1" {% if not selected_table.service_charge_opt_out_requested %}checked{% endif %} /> Service Charge (Voluntary) {% if service_charge_rate %}({{ '%.2f'|format(service_charge_rate) }}%){% endif %}</label>
     </div>
-    {% if coupons %}
+    {% endif %}
+    {% if coupons and not partner_delivery %}
     <label>Discount coupon
       <select name="coupon_id" id="settlement-coupon" autocomplete="off">
         <option value="" selected>No coupon</option>
@@ -234,7 +247,7 @@
           <td>
             <input type="checkbox" name="order_ids" value="{{ order.id }}" data-base-total="{{ '%.2f'|format(order.total_amount or 0) }}" {% if can_settle %}checked{% else %}disabled{% endif %} />
           </td>
-          <td>#{{ order.daily_sequence or order.id }}<br /><small>{{ order.display_code or order.id }}</small></td>
+          <td>#{{ order.daily_sequence or order.id }}{{ order.partner_suffix }}<br /><small>{{ order.display_code or order.id }}</small></td>
           <td>{{ order.status }}</td>
           <td>₹{{ "%.2f"|format(order.total_amount) }}</td>
           <td>{% if can_settle %}Ready{% else %}Awaiting Approval{% endif %}</td>
@@ -411,7 +424,7 @@
           <strong>₹{{ "%.2f"|format(group.total) }}</strong>
           <a class="button-link" href="{% if kiosk_mode %}{{ url_for('cafe.reception_feedback_card', access_key=kiosk_access_key, order_id=group.primary_order_id, scope='order') }}{% else %}{{ url_for('cafe.feedback_card', order_id=group.primary_order_id, scope='order') }}{% endif %}" target="_blank" rel="noopener">Print feedback card</a>
           {% if group.is_settled %}
-        <a class="all-orders-print-link" href="{{ url_for('cafe.public_receipt', order_id=group.primary_order_id, format='thermal', print=1) }}" target="_blank" rel="noopener">Print Receipt</a>
+        <a class="all-orders-print-link" href="{{ url_for('cafe.public_receipt', order_id=group.primary_order_id, format='thermal', print=1, ticket=partner_tickets.get(group.primary_order_id|string)) }}" target="_blank" rel="noopener">Print Receipt</a>
           {% else %}
           <span class="muted">Receipt after settlement</span>
           {% endif %}
@@ -431,7 +444,7 @@
             <tbody>
               {% for o in group.orders %}
               <tr>
-                <td>#{{ o.daily_sequence or o.id }}<br /><small>{{ o.display_code or o.id }}</small></td>
+                <td>#{{ o.daily_sequence or o.id }}{{ o.partner_suffix }}<br /><small>{{ o.display_code or o.id }}</small></td>
                 <td>{{ all_order_time_map.get(o.id, "-") }}</td>
                 <td>{{ o.status|replace("_", " ")|title }}</td>
                 <td>
@@ -662,7 +675,7 @@
     const option = select?.selectedOptions[0];
     const units = Number(option?.dataset.units || 0);
     const rupees = Math.floor(option?.dataset.kind === "percent" ? gross * units / 1000000 : units / 100);
-    const paise = rupees * 100;
+    const paise = Math.ceil(rupees / 5) * 500;
     const invalid = !!option?.value && paise >= gross;
     const warning = invalid ? "Choose a smaller discount or No coupon. A positive balance is required." : "";
     select?.setCustomValidity(warning);

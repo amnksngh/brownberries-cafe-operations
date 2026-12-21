@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel">
+<h2>{{ order.destination_label }}</h2><p>{{ order.display_code }}</p>
+<h3>{{ order.status.replace('_',' ')|title }}</h3>
+{% for line in order.order_items %}<p>{{ line.menu_item.name }} {{ line.size_label or '' }} × {{ line.quantity }} {{ '· Declined' if line.approval_status=='rejected' }}</p>{% endfor %}
+{% if order.status!='cancelled' %}<p>Guest discount −₹{{ "%.2f"|format(order.partner_data.discount/100) }} · Delivery ₹{{ "%.2f"|format(order.delivery_charge) }}</p>
+<strong>{{ 'Paid' if order.status=='paid' else 'Pay on delivery' }} ₹{{ "%.2f"|format(order.total_amount) }}</strong>{% endif %}
+{% if order.status=='paid' %}<p><a href="{{ url_for('cafe.public_receipt', order_id=order.id) }}">View receipt</a></p>
+{% else %}<p><a href="{{ url_for('.confirmation') }}">Refresh order status</a></p>{% endif %}
+</section>{% endblock %}

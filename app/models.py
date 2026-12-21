@@ -241,7 +241,19 @@ class CafeOrder(TimestampMixin, db.Model):
     gst_amount = db.Column(db.Float, default=0, nullable=False)
     cst_amount = db.Column(db.Float, default=0, nullable=False)
     daily_sequence = db.Column(db.Integer, nullable=True)
-    display_code = db.Column(db.String(30), nullable=True)
+    display_code = db.Column(db.String(80), nullable=True)
+    partner_data = db.Column(db.JSON, nullable=True)
+
+    @property
+    def partner_suffix(self):
+        return "_" + self.partner_data["location"] if self.partner_data else ""
+
+    @property
+    def destination_label(self):
+        if self.partner_data:
+            return self.partner_data["business"] + " / " + self.partner_data["location"]
+        return "For Delivery" if self.is_delivery else (self.table.name if self.table else "-")
+
     total_amount = db.Column(db.Float, default=0, nullable=False)
     table = db.relationship("CafeTable", backref="orders")
     ordered_by = db.relationship("User", backref="orders")

@@ -46,11 +46,11 @@ def new_coupon(form, actor):
 
 
 def allocate_discount(coupon, breakdowns):
-    """Floor the bill discount to whole rupees once and distribute remaining paise by largest remainder."""
+    """Drop paise, round the bill discount up to ₹5, then allocate by largest remainder."""
     amounts = [round(row["grand_total"] * 100) for row in breakdowns]
     total = sum(amounts)
     rupees = coupon.units // 100 if coupon.kind == "flat" else total * coupon.units // 1_000_000
-    discount = rupees * 100
+    discount = ((rupees + 4) // 5) * 500
     if discount >= total:
         raise ValueError("Choose a coupon that leaves a positive amount to pay, or select No coupon.")
     parts = [divmod(amount * discount, total) for amount in amounts]

@@ -8,7 +8,7 @@
   </div>
 </section>
 {% if user_has_any_role(g.current_user, 'admin') %}
-  <div class="links"><a href="{{ url_for('cafe.discount_coupons') }}">Create discount coupon</a></div>
+  <div class="links"><a href="{{ url_for('cafe.discount_coupons') }}">Create discount coupon</a> <a href="{{ url_for('cafe.partners.manage') }}">Business partners</a></div>
 {% endif %}
 <section class="stats">
   <article class="metric">

@@ -39,6 +39,7 @@
         <option value="all" {% if filters.orderType == "all" %}selected{% endif %}>All</option>
         <option value="dine_in" {% if filters.orderType == "dine_in" %}selected{% endif %}>Dine In</option>
         <option value="takeaway" {% if filters.orderType == "takeaway" %}selected{% endif %}>Takeaway</option>
+        <option value="partner" {% if filters.orderType == "partner" %}selected{% endif %}>Partner delivery</option>
         <option value="online_order" {% if filters.orderType == "online_order" %}selected{% endif %}>Online Order</option>
       </select>
     </label>
@@ -90,7 +91,23 @@
 </section>
 
 {% endif %}
+{% if stats_payload.summary.partners %}
+<section class="panel"><h3>Partner deliveries by business</h3>
+<div style="overflow-x:auto"><table><thead><tr><th>Business</th><th>Settled orders</th><th>Sales incl. delivery</th><th>Guest discounts</th><th>Commission</th></tr></thead>
+<tbody>{% for row in stats_payload.summary.partners %}<tr><td>{{ row.name }}</td><td>{{ row.orders }}</td>
+{% for amount in [row.sales,row.discounts,row.commission] %}<td>₹{{ "%.2f"|format(amount) }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div></section>
+{% endif %}
 <section class="stats-kpi-grid">
+  <article class="metric kpi-card">
+    <h3>Partner deliveries</h3>
+    {% set rev=stats_payload.summary.revenue %}
+    <p>₹{{ "%.2f"|format(rev.partner_sales) }}</p>
+    <span class="muted">{{ rev.partner_count }} orders · Included in sales</span>
+  </article>
+  <article class="metric kpi-card"><h3>Partner commission</h3>
+    <p>₹{{ "%.2f"|format(rev.partner_commission) }}</p>
+    <span class="muted">Guest discounts ₹{{ "%.2f"|format(rev.partner_discounts) }}</span>
+  </article>
   <article class="metric kpi-card">
     <h3>Coupon Discounts</h3>
     <p>₹{{ "%.2f"|format(stats_payload.summary.revenue.coupon_discounts) }}</p>
@@ -453,10 +470,11 @@
     statsPayload.revenue.comparison.colors || []
   );
   buildLineChart("orders-trend-chart", statsPayload.orders_analytics.orders_over_time.labels, statsPayload.orders_analytics.orders_over_time.values, "Orders", "#2d7070");
-  buildPieChart("order-type-chart", ["Dine In", "Takeaway", "Online"], [
+  buildPieChart("order-type-chart", ["Dine In", "Takeaway", "Online", "Partner delivery"], [
     statsPayload.orders_analytics.order_type_distribution.dine_in || 0,
     statsPayload.orders_analytics.order_type_distribution.takeaway || 0,
     statsPayload.orders_analytics.order_type_distribution.online_order || 0,
+    statsPayload.orders_analytics.order_type_distribution.partner || 0,
   ]);
   buildBarChart(
     "peak-hours-chart",

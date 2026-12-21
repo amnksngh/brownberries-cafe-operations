@@ -401,6 +401,16 @@
   <p class="qr-greeting" id="qr-greeting">Good Afternoon!</p>
   <h2>Welcome to Brownberries Cafe</h2>
   <div class="qr-table-pill">{{ table.name }}</div>
+  {% if partner_checkout %}
+  <p>Delivery to {{ partner_checkout.address }} · Fee ₹{{ "%.2f"|format(partner_checkout.fee/100) }} · Pay on delivery</p>
+  {% if partner_checkout.offers %}
+  <strong>Choose a coupon in your cart</strong>
+  {% for offer in partner_checkout.offers %}
+  <div>{{ offer.name }} · {{ '₹' if offer.kind!='percent' }}{{ '%g'|format(offer.units/100) }}{{ '%' if offer.kind=='percent' }} off{% if offer.threshold %} food above ₹{{ '%g'|format(offer.threshold/100) }}{% endif %}</div>
+  {% endfor %}
+  {% endif %}
+  <style>#call-staff-btn,#dock-orders-action,#dock-bill-action{display:none}#guest-dock{grid-template-columns:1fr 1fr}</style>
+  {% endif %}
   <button type="button" class="cta-order qr-start-btn" id="start-ordering-btn">Order Food</button>
   <p class="muted qr-landing-note">Scan. Order. Relax.</p>
 </section>
@@ -478,7 +488,7 @@
           {% else %}
           <div class="item-image placeholder" aria-hidden="true">Brownberries</div>
           {% endif %}
-          {% if not is_preview %}
+          {% if not is_preview and not partner_checkout %}
           <label class="parcel-row">
             <input type="checkbox" class="parcel-checkbox" />
             Parcel (+₹20 each)
@@ -555,7 +565,18 @@
         </div>
         <button type="button" id="cart-cancel-edit-btn">Cancel</button>
       </div>
+      {% if partner_checkout %}
+      <h3>Delivery · {{ table.name }}</h3><p>{{ partner_checkout.address }}</p>
+      <input type="hidden" name="partner_key" value="{{ partner_checkout.key }}">
+      <input type="hidden" name="quoted_paise" id="quoted-paise">
+      <label>Guest name<input name="guest" required maxlength="60" autocomplete="name"></label>
+      <label>Mobile for delivery<input type="tel" required name="mobile" pattern="[6-9][0-9]{9}" maxlength="10" placeholder="10-digit mobile" autocomplete="tel-national"></label>
+      {% endif %}
       <div id="cart-lines" class="cart-lines"></div>
+      {% if partner_checkout %}<label id="partner-offer-field" hidden>Apply a guest coupon
+      <select name="partner_coupon" id="partner-coupon" autocomplete="off"><option value="">No coupon</option></select></label>
+      <p class="muted" role="status" id="partner-offer-hint"></p>
+      <p id="partner-price"></p><p>Pay on delivery. Each order is billed separately.</p>{% endif %}
       <div class="cart-sheet-footer">
         <p><strong>Total:</strong> ₹<span id="cart-total">0.00</span></p>
         <input type="hidden" id="cart-payload" name="cart_payload" />
@@ -1120,6 +1141,34 @@
     document.documentElement.style.setProperty("--mobile-fixed-bottom-offset", `${offset}px`);
   }
 
+  {% if partner_checkout %}
+  const terms = {{ partner_checkout|tojson }};
+  const coupon = document.getElementById("partner-coupon");
+  coupon.addEventListener("change",renderCart);
+  function updateOffers(food) {
+    const previous = coupon.value;
+    coupon.replaceChildren(new Option("No coupon", ""));
+    let discount=0;
+    for(const offer of terms.offers) {
+      if(food<=offer.threshold) continue;
+      const amount=offer.kind==="percent" ? Math.floor(food*offer.units/10000) : offer.units;
+      const savings=Math.floor(Math.min(food,amount)/100)*100;
+      if(!savings || food+terms.fee<=savings) continue;
+      coupon.add(new Option(offer.name+" · Save ₹"+savings/100,offer.key));
+      if(previous===offer.key) {
+        coupon.value=previous;
+        discount=savings;
+      }
+    }
+    const eligible=coupon.options.length>1;
+    document.getElementById("partner-offer-field").style.display=eligible?"block":"none";
+    document.getElementById("partner-offer-field").hidden=!eligible;
+    document.getElementById("partner-offer-hint").textContent=previous && !discount
+      ? "Coupon removed because the cart changed."
+      : !eligible && terms.offers.length && food ? "No eligible coupon. You can still order." : "";
+    return discount;
+  }
+  {% endif %}
   function renderCart() {
     if (isPreview) return;
     const entries = Object.values(cart);
@@ -1127,6 +1176,7 @@
     if (entries.length === 0) {
       cartLines.innerHTML = '<p class="muted">No items in cart.</p>';
       cartTotal.textContent = "0.00";
+      {% if partner_checkout %}updateOffers(0);document.getElementById("partner-price").textContent="";{% endif %}
       if (dockCartMeta) dockCartMeta.textContent = "0 items | ₹0";
       cartPayloadInput.value = "";
       syncDockState();
@@ -1141,6 +1191,14 @@
       return `<div class="cart-line"><span>${line.name}${sizeText}</span><span class="qty-control"><button type="button" data-cart-minus="${line.line_key}">-</button><strong>${line.quantity}</strong><button type="button" data-cart-plus="${line.line_key}">+</button></span><span>${base.toFixed(2)}${line.is_parcel ? ` + ${pkg.toFixed(2)} Pkg` : ""}</span><button type="button" data-remove="${line.line_key}">Remove</button></div>`;
     }).join("");
     cartLines.innerHTML = cartMarkup;
+    {% if partner_checkout %}
+    const off = updateOffers(Math.round(total*100));
+    const food = Math.round(total*100);
+    const due=food-off+terms.fee;
+    document.getElementById("partner-price").textContent="Food ₹"+total.toFixed(2)+" · Discount −₹"+(off/100).toFixed(2)+" · Delivery ₹"+(terms.fee/100).toFixed(2);
+    document.getElementById("quoted-paise").value=due;
+    total=due/100;
+    {% endif %}
     cartTotal.textContent = total.toFixed(2);
     if (dockCartMeta) dockCartMeta.textContent = `${totalItems} item${totalItems === 1 ? "" : "s"} | ₹${total.toFixed(0)}`;
     cartPayloadInput.value = JSON.stringify(entries.map((line) => ({
