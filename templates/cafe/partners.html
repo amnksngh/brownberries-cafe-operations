@@ -51,13 +51,15 @@
 <label>Partner contact and phone<input required name="contact" maxlength="80" value="{{ p.contact if p else '' }}"></label>
 <label>Commission (%)<input name="commission" required type="number" step=".01" min="0" max="100" value="{{ p.commission/100 if p else 10 }}"></label>
 <label>Delivery fee per order (₹)<input name="fee" required type="number" step=".01" min="0" max="10000" value="{{ p.fee/100 if p else 0 }}"></label>
+<label>Minimum order value (₹)<input name="minimum_order" required type="number" step=".01" min="0" max="100000" value="{{ p.minimum_order/100 if p else 0 }}"><small>Food subtotal before discounts, excluding packaging and delivery. Set ₹0 for no minimum.</small></label>
+<label>Packaging charge per item (₹)<input name="packaging_unit" required type="number" step=".01" min="0" max="10000" value="{{ p.packaging_unit/100 if p else 10 }}"><small>Charged for every unit ordered. Set ₹0 for free packaging.</small></label>
 <label>Primary guest coupon<select name="kind" id="discount-kind">
 {% for key,label in [('none','None'),('flat','Flat ₹'),('percent','Percentage'),('conditional','Flat ₹ above a minimum')] %}
 <option value="{{ key }}" {{ 'selected' if p and p.kind==key }}>{{ label }}</option>{% endfor %}</select></label>
 <label id="value-field">Discount value (₹ or %)<input type="number" name="units" min="0" step=".01" value="{{ p.units/100 if p else 0 }}"></label>
 <label id="limit-field">Discount applies only above (₹)<input type="number" name="threshold" step=".01" min="0" value="{{ p.threshold/100 if p else 0 }}"></label>
 </div>
-<p>Guests can order at any amount. A ₹2,000 threshold gives no discount at or below ₹2,000. Delivery fees do not count towards eligibility.</p>
+<p>The order minimum includes the exact amount entered. The coupon threshold is separate and must be exceeded to receive the discount.</p>
 <link rel="stylesheet" href="{{ url_for('static',filename='vendor/leaflet/leaflet.css') }}">
 <style>
 #partner-map {height:320px;min-width:0;isolation:isolate;border-radius:12px}
@@ -143,10 +145,10 @@ for (const operation of ['replace','delete']) {
 <section class="panel" id="ledger"><h3>Commission ledger · All settled orders</h3>
 <p>Earned <b>{{ money(earned) }}</b> &nbsp; Paid <b>{{ money(paid) }}</b> &nbsp; Outstanding <b>{{ money(earned-paid) }}</b></p>
 <p>Record a payout only after paying the partner. This does not transfer money or withdraw cash.</p>
-<div style="overflow:auto"><table><thead><tr><th>Order</th><th>Food</th><th>Discount</th><th>Delivery</th><th>Collected</th><th>Commission</th><th>Payout</th></tr></thead><tbody>
-{% for o,r in records %}{% set d=o.partner_data %}<tr><td>{{ o.display_code }}<br>{{ local_time(o.paid_at, '%d %b %Y %H:%M') }} IST</td><td>{{ money(d.food) }}</td><td>{{ money(d.discount) }}</td><td>{{ money(d.fee) }}</td><td>{{ money(d.due) }}</td><td>{{ money(d.earned) }} ({{ d.commission/100 }}%)</td>
+<div style="overflow:auto"><table><thead><tr><th>Order</th><th>Food</th><th>Discount</th><th>Packaging</th><th>Delivery</th><th>Collected</th><th>Commission</th><th>Payout</th></tr></thead><tbody>
+{% for o,r in records %}{% set d=o.partner_data %}<tr><td>{{ o.display_code }}<br>{{ local_time(o.paid_at, '%d %b %Y %H:%M') }} IST</td><td>{{ money(d.food) }}</td><td>{{ money(d.discount) }}</td><td>{{ money(d.get('packaging',0)) }}</td><td>{{ money(d.fee) }}</td><td>{{ money(d.due) }}</td><td>{{ money(d.earned) }} ({{ d.commission/100 }}%)</td>
 <td>{% if r %}Paid · {{ r.reference }} · {{ local_time(r.recorded_at, '%d %b %Y %H:%M') }} IST{% elif d.earned %}<form method="post" onsubmit="return confirm('Confirm this commission has already been paid?')">{{ fields('payout') }}<input type="hidden" name="order" value="{{ o.id }}"><input required maxlength="100" placeholder="Payment reference" name="reference"><button>Record paid</button></form>{% else %}—{% endif %}</td></tr>
-{% else %}<tr><td colspan="7">No settled deliveries yet.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="8">No settled deliveries yet.</td></tr>{% endfor %}
 </tbody></table></div></section>
 {% endif %}
 </div></div>

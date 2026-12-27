@@ -95,7 +95,7 @@
     {% for order in unpaid_orders %}
     <div class="panel"><h3>Deliver to {{ order.destination_label }}</h3>
     <p>{{ order.delivery_address }} · {{ order.delivery_customer_name }} · <a href="tel:{{ order.delivery_customer_mobile }}">{{ order.delivery_customer_mobile }}</a></p>
-    <p>Food ₹{{ "%.2f"|format(order.partner_data.food/100) }} · Guest discount −₹{{ "%.2f"|format(order.partner_data.discount/100) }} · Delivery ₹{{ "%.2f"|format(order.delivery_charge) }}</p>
+    <p>Food ₹{{ "%.2f"|format(order.partner_data.food/100) }} · Guest discount −₹{{ "%.2f"|format(order.partner_data.discount/100) }} · Packaging ₹{{ "%.2f"|format(order.packaging_charge or 0) }} · Delivery ₹{{ "%.2f"|format(order.delivery_charge) }}</p>
     {% if order.delivery_lat is not none and order.delivery_lng is not none %}<p><a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination={{ order.delivery_lat }},{{ order.delivery_lng }}">Directions to delivery pin</a></p>{% endif %}
     {% if order.partner_data.coupon %}<p>Coupon · {{ order.partner_data.coupon }}</p>{% endif %}
     <b>Collect ₹{{ "%.2f"|format(order.total_amount) }} before settlement</b></div>

@@ -9,7 +9,7 @@
 </form>
 <p class="muted">Settled orders by payment date in IST. Outstanding commission reflects payouts recorded so far for these orders.</p>
 <div class="partner-list">
-{% for title,amount in [('Orders',t.count),('Collected',money(t.due)),('Average order',money((t.due/t.count) if t.count else 0)),('Food before discount',money(t.food)),('Guest savings',money(t.discount)),('Delivery fees',money(t.fee)),('Commission earned',money(t.earned)),('Commission outstanding',money(t.earned-t.paid)),('Collected less commission',money(t.due-t.earned))] %}
+{% for title,amount in [('Orders',t.count),('Collected',money(t.due)),('Average order',money((t.due/t.count) if t.count else 0)),('Food before discount',money(t.food)),('Guest savings',money(t.discount)),('Packaging',money(t.packaging)),('Delivery fees',money(t.fee)),('Commission earned',money(t.earned)),('Commission outstanding',money(t.earned-t.paid)),('Collected less commission',money(t.due-t.earned))] %}
 <article><div class="muted">{{ title }}</div><strong style="font-size:1.35rem">{{ amount }}</strong></article>
 {% endfor %}
 </div>

@@ -32,6 +32,8 @@ class Partner(TimestampMixin, db.Model):
     multiple = db.Column(db.Boolean, nullable=False, default=False)
     commission = db.Column(db.Integer, nullable=False, default=1000)  # basis points
     fee = db.Column(db.Integer, nullable=False, default=0)  # paise
+    minimum_order = db.Column(db.Integer, nullable=False, default=0, server_default="0")  # paise
+    packaging_unit = db.Column(db.Integer, nullable=False, default=0, server_default="0")  # paise per unit
     kind = db.Column(db.String(12), nullable=False, default="none")
     units = db.Column(db.Integer, nullable=False, default=0)
     threshold = db.Column(db.Integer, nullable=False, default=0)
@@ -81,7 +83,7 @@ class PartnerLocation(TimestampMixin, db.Model):
     def terms(self):
         p = self.partner
         return dict(partner_id=p.id, location_id=self.id, business=p.name, location=self.label,
-                    kind=p.kind, units=p.units, threshold=p.threshold, fee=p.fee, commission=p.commission)
+                    kind=p.kind, units=p.units, threshold=p.threshold, fee=p.fee, packaging_unit=p.packaging_unit, commission=p.commission)
 
 
 class PartnerPayout(db.Model):
@@ -92,7 +94,7 @@ class PartnerPayout(db.Model):
     recorded_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
 
 
-def price_partner_order(terms, food):
+def price_partner_order(terms, food, quantity=0):
     """All amounts in paise. Floor discounts to rupees, round commission to paise."""
     kind, units = terms["kind"], terms["units"]
     discount = 0
@@ -104,8 +106,9 @@ def price_partner_order(terms, food):
         discount = 0
     discount = min(discount, food) // 100 * 100
     net = food - discount
+    packaging = terms.get("packaging_unit", 0) * quantity if food else 0
     return dict(terms, food=food, discount=discount, earned=(net * terms["commission"] + 5000) // 10000,
-                due=net + (terms["fee"] if food else 0))
+                packaging=packaging, due=net + packaging + (terms["fee"] if food else 0))
 
 
 def _receipt_signer():
@@ -142,7 +145,8 @@ def guest_context(loc):
     terms = loc.terms()
     key = secrets.token_urlsafe(20)
     session["partner_cart"] = [key, loc.id, loc.updated_at.isoformat(), loc.partner.updated_at.isoformat()]
-    return dict(key=key, address=loc.partner.address, offers=offers_for(loc.partner), fee=terms["fee"])
+    return dict(key=key, address=loc.partner.address, offers=offers_for(loc.partner), fee=terms["fee"],
+                packaging_unit=loc.partner.packaging_unit, minimum_order=loc.partner.minimum_order)
 
 
 def _number(field, maximum):
@@ -208,6 +212,10 @@ def _save(p):
     p.multiple = "multiple" in request.form
     p.active = "active" in request.form
     p.fee = _number("fee", 10000)
+    if "packaging_unit" in request.form:
+        p.packaging_unit = _number("packaging_unit", 10000)
+    if "minimum_order" in request.form:
+        p.minimum_order = _number("minimum_order", 100000)
     p.commission = _number("commission", 100)
     p.kind = request.form.get("kind")
     if p.kind not in {"none", "percent", "flat", "conditional"}:
@@ -228,7 +236,7 @@ def _report(records):
     except ValueError:
         flash("Choose a valid date range. Showing this month.", "error")
         start, end = today.replace(day=1), today
-    totals = dict(count=0, food=0, discount=0, fee=0, due=0, earned=0, paid=0)
+    totals = dict(count=0, food=0, discount=0, packaging=0, fee=0, due=0, earned=0, paid=0)
     locations, coupons, days = {}, {}, {}
     for order, payout in records:
         day = (order.paid_at + timedelta(hours=5, minutes=30)).date()
@@ -236,6 +244,7 @@ def _report(records):
             continue
         d = order.partner_data
         totals["count"] += 1
+        totals["packaging"] += d.get("packaging", 0)
         for key in ("food", "discount", "fee", "due", "earned"):
             totals[key] += d[key]
         totals["paid"] += payout.amount if payout else 0
@@ -392,6 +401,9 @@ def checkout(slug):
             lines.append((item, qty, False, size, choices.get(size, item.price)))
         terms = loc.terms()
         food = sum(round(float(row[4])*100)*row[1] for row in lines)
+        minimum = loc.partner.minimum_order
+        if food < minimum:
+            raise ValueError(f"Minimum order ₹{minimum/100:.2f}. Add ₹{(minimum-food)/100:.2f} more in items.")
         selection = request.form.getlist("partner_coupon")
         if len(selection) > 1:
             raise ValueError("Choose only one guest coupon.")
@@ -403,7 +415,7 @@ def checkout(slug):
                 raise ValueError("That coupon is no longer available.")
             terms.update(kind=offer["kind"], units=offer["units"], threshold=offer["threshold"],
                          coupon=offer["name"], coupon_key=chosen)
-        quote = price_partner_order(terms, food)
+        quote = price_partner_order(terms, food, sum(row[1] for row in lines))
         if chosen and not quote["discount"]:
             raise ValueError("The food subtotal does not qualify for this coupon.")
         if not food or quote["due"] <= 0 or str(quote["due"]) != request.form.get("quoted_paise"):

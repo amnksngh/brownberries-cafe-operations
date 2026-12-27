@@ -2394,6 +2394,7 @@ def _create_order(table_id: int, ordered_by_user_id: int, status: str, payment_t
 def _recalculate_order_totals(order: CafeOrder):
     line_total = 0.0
     packaging_charge = 0.0
+    partner_quantity = 0
     order_items = (
         CafeOrderItem.query.filter_by(order_id=order.id)
         .order_by(CafeOrderItem.id.asc())
@@ -2403,6 +2404,7 @@ def _recalculate_order_totals(order: CafeOrder):
         if (oi.approval_status or "pending") == "rejected":
             continue
         line_total += float(oi.unit_price or 0) * int(oi.quantity or 0)
+        partner_quantity += int(oi.quantity or 0)
         if order.partner_data:
             continue
         if order.is_delivery:
@@ -2414,7 +2416,8 @@ def _recalculate_order_totals(order: CafeOrder):
     order.gst_amount = 0.0
     order.cst_amount = 0.0
     if order.partner_data:
-        order.partner_data = price_partner_order(order.partner_data, round(line_total * 100))
+        order.partner_data = price_partner_order(order.partner_data, round(line_total * 100), partner_quantity)
+        order.packaging_charge = order.partner_data["packaging"] / 100
         order.delivery_charge = order.partner_data["fee"] / 100 if order.partner_data["food"] else 0
         order.total_amount = order.partner_data["due"] / 100
         return

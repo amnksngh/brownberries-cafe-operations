@@ -21,6 +21,8 @@ class PartnerTests(unittest.TestCase):
         self.assertEqual(price_partner_order(terms, 210000)['earned'], 20000)
         reduced = price_partner_order(price_partner_order(terms, 210000), 190000)
         self.assertEqual((reduced["discount"], reduced["earned"], reduced["due"]), (0,19000,193000))
+        packed = price_partner_order(dict(terms, packaging_unit=1000), 200000, 3)
+        self.assertEqual((packed["due"], packed["packaging"], packed["earned"]), (206000,3000,20000))
         terms.update(kind='percent', units=1250)
         self.assertEqual(price_partner_order(terms, 99999)['discount'], 12400)
         terms.update(kind='flat', units=1044)
@@ -89,7 +91,8 @@ class PartnerTests(unittest.TestCase):
                 self.assertNotEqual(new, old)
             admin.post(qr, data=dict(rotate, confirm_slug=old))
             self.assertEqual(guest.get('/table?slug='+new).status_code,200)
-            admin.post(pages+'settings', data=dict(data, id=pid, action='save', multiple='on'))
+            settings = dict(data, id=pid, action='save', multiple='on', packaging_unit='10', minimum_order='220.01')
+            admin.post(pages+'settings', data=settings)
             coupon = admin.post(pages+'coupons', data=dict(csrf='csrf', id=pid, action='offer',
                                 coupon='WELCOME', kind='flat', units=5, threshold=0), follow_redirects=True)
             self.assertIn('WELCOME', coupon.text)
@@ -101,15 +104,23 @@ class PartnerTests(unittest.TestCase):
             self.assertIn('Room 201',guest.get('/table?slug='+slug).text)
             with guest.session_transaction() as s:
                 token = s['partner_cart'][0]
-            cart = dict(slug=slug, guest='Visitor', mobile='9999999999', partner_key=token, partner_coupon='primary', quoted_paise='22300',
+            cart = dict(slug=slug, guest='Visitor', mobile='9999999999', partner_key=token, partner_coupon='primary', quoted_paise='23300',
                         cart_payload=json.dumps([dict(menu_item_id=mid, quantity=1, unit_price=1)]))
+            blocked = guest.post('/cafe/table-order',data=cart,follow_redirects=True)
+            self.assertIn('Add ₹0.01 more', blocked.text)
+            with app.app_context():
+                self.assertEqual(CafeOrder.query.count(), 0)
+            admin.post(pages+'settings', data=dict(settings, minimum_order='220'))
+            guest.get('/table?slug='+slug)
+            with guest.session_transaction() as s:
+                cart['partner_key'] = s['partner_cart'][0]
             confirmation = guest.post('/cafe/table-order',data=cart,follow_redirects=True)
             self.assertIn('_Room 201',confirmation.text)
             self.assertEqual(guest.post('/cafe/table-order',data=cart).status_code,409)
             with app.app_context():
                 o = CafeOrder.query.one()
                 oid,tid,line = o.id,o.table_id,o.order_items[0].id
-                self.assertEqual(o.total_amount,223)
+                self.assertEqual(o.total_amount,233)
                 self.assertFalse(o.table.active)
             # Two guests can independently check out from the same room.
             other = app.test_client()
@@ -138,7 +149,7 @@ class PartnerTests(unittest.TestCase):
                 payload=json.loads(CafeKitchenTicket.query.one().contents_json)
                 self.assertEqual(payload['table'],'Hill Inn / Room 201')
                 self.assertTrue(payload['order_id'].endswith('_Room 201'))
-            payment=dict(order_ids=[oid],payment_type_1='UPI',payment_amount_1=223)
+            payment=dict(order_ids=[oid],payment_type_1='UPI',payment_amount_1=233)
             self.assertEqual(admin.post(f'/cafe/tables/{tid}/clear-orders',data=dict(payment,coupon_id='1')).status_code,409)
             admin.post(f'/cafe/tables/{tid}/clear-orders',data=payment)
             with app.test_request_context('/cafe/stats'):
@@ -148,9 +159,10 @@ class PartnerTests(unittest.TestCase):
                 receipt=_render_public_receipt([order],is_preview=False)
                 self.assertIn('Hill Inn / Room 201',receipt)
                 self.assertIn('Guest discount',receipt)
+                self.assertIn("Packaging Charges",receipt)
                 rev=_build_stats_payload(_parse_stats_filters({}),use_cache=False)['summary']['revenue']
-                self.assertEqual(rev['partner_sales'],223)
-                self.assertEqual(rev['total_sales'],223)
+                self.assertEqual(rev['partner_sales'],233)
+                self.assertEqual(rev['total_sales'],233)
                 self.assertEqual(rev['partner_commission'],19.80)
             self.assertEqual(other.get(f"/cafe/receipt/{oid}").status_code,404)
             self.assertEqual(guest.get(f"/cafe/receipt/{oid}").status_code,200)
