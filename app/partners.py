@@ -17,7 +17,13 @@ from .auth_helpers import roles_required, user_has_any_role, user_has_permission
 from .extensions import db
 from .models import CafeOrder, CafeTable, TimestampMixin
 
+from .deploy_config import load_deployment_config
+
 bp = Blueprint("partners", __name__, url_prefix="/partners")
+
+
+def cafe_contact():
+    return load_deployment_config(current_app.instance_path).get("CAFE_CONTACT_PHONE") or "9236056450"
 
 
 class Partner(TimestampMixin, db.Model):
@@ -145,7 +151,7 @@ def guest_context(loc):
     terms = loc.terms()
     key = secrets.token_urlsafe(20)
     session["partner_cart"] = [key, loc.id, loc.updated_at.isoformat(), loc.partner.updated_at.isoformat()]
-    return dict(key=key, address=loc.partner.address, offers=offers_for(loc.partner), fee=terms["fee"],
+    return dict(key=key, contact_phone=cafe_contact(), address=loc.partner.address, offers=offers_for(loc.partner), fee=terms["fee"],
                 packaging_unit=loc.partner.packaging_unit, minimum_order=loc.partner.minimum_order)
 
 
@@ -446,4 +452,5 @@ def confirmation():
     order = CafeOrder.query.get_or_404(session.get("partner_confirmation"))
     if not order.partner_data:
         abort(404)
-    return render_template("cafe/partner_confirmation.html", order=order, hide_staff_nav=True)
+    return render_template("cafe/partner_confirmation.html", order=order, hide_staff_nav=True,
+                           contact_phone=cafe_contact())

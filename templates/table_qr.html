@@ -404,6 +404,7 @@
   {% if partner_checkout %}
   <p>Delivery to {{ partner_checkout.address }} · Packaging ₹{{ "%.2f"|format(partner_checkout.packaging_unit/100) }} per item · Delivery ₹{{ "%.2f"|format(partner_checkout.fee/100) }} · Pay on delivery</p>
   {% if partner_checkout.minimum_order %}<p><strong>Minimum order ₹{{ "%.2f"|format(partner_checkout.minimum_order/100) }}</strong> before discounts, excluding packaging and delivery.</p>{% endif %}
+  <p><a href="tel:+91{{ partner_checkout.contact_phone }}">Call Brownberries · {{ partner_checkout.contact_phone }}</a></p>
   {% if partner_checkout.offers %}
   <strong>Choose a coupon in your cart</strong>
   {% for offer in partner_checkout.offers %}
@@ -577,7 +578,8 @@
       {% if partner_checkout %}<label id="partner-offer-field" hidden>Apply a guest coupon
       <select name="partner_coupon" id="partner-coupon" autocomplete="off"><option value="">No coupon</option></select></label>
       <p class="muted" role="status" id="partner-offer-hint"></p>
-      <p id="partner-price"></p><strong id="partner-minimum" role="status"></strong><p>Pay on delivery. Each order is billed separately.</p>{% endif %}
+      <p id="partner-price"></p><strong id="partner-minimum" role="status"></strong><p>Pay on delivery. Each order is billed separately.</p>
+      <a href="tel:+91{{ partner_checkout.contact_phone }}">Call Brownberries · {{ partner_checkout.contact_phone }}</a>{% endif %}
       <div class="cart-sheet-footer">
         <p><strong>Total:</strong> ₹<span id="cart-total">0.00</span></p>
         <input type="hidden" id="cart-payload" name="cart_payload" />

@@ -132,7 +132,7 @@ from .sms_gateway import send_sms_from_config
 from .staff_lifecycle import retire_staff_account
 from .rulebook import ensure_rulebook_default, next_rulebook_version
 
-from .partners import bp as partners_bp, price_partner_order, receipt_token, check_receipt_access
+from .partners import bp as partners_bp, price_partner_order, receipt_token, check_receipt_access, cafe_contact
 bp = Blueprint("cafe", __name__, url_prefix="/cafe")
 bp.register_blueprint(partners_bp)
 
@@ -2850,6 +2850,8 @@ def home():
         regular_start_time=serving_hours["regular"]["start_time"],
         regular_end_time=serving_hours["regular"]["end_time"],
         breakfast_start_time=serving_hours["breakfast"]["start_time"],
+        contact_phone=cafe_contact(),
+        contact_csrf=session.setdefault("contact_csrf", secrets.token_hex(24)),
         breakfast_end_time=serving_hours["breakfast"]["end_time"],
         service_charge_rate=tax_settings["service_charge_rate"],
         kiosk_token=kiosk_token,
@@ -2945,6 +2947,21 @@ def update_order_cutoff_settings():
         },
     )
     flash("Order cutoff settings saved.", "success")
+    return redirect(url_for("cafe.home"))
+
+
+@bp.post("/contact-settings")
+@roles_required("admin", "manager")
+def update_contact_settings():
+    token = session.get("contact_csrf")
+    if not token or not secrets.compare_digest(token.encode(), request.form.get("csrf", "").encode()):
+        return "Invalid form token", 400
+    phone = re.sub(r"[\s()-]", "", request.form.get("contact_phone", "")).removeprefix("+91")
+    if not re.fullmatch(r"[0-9]{10}", phone):
+        flash("Enter a 10-digit Indian contact number.", "error")
+    else:
+        save_deployment_config(current_app.instance_path, {"CAFE_CONTACT_PHONE": phone})
+        flash("Brownberries contact number saved.", "success")
     return redirect(url_for("cafe.home"))
 
 

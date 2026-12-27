@@ -54,6 +54,15 @@
 </section>
 
 <section class="panel">
+  {% if user_has_any_role(g.current_user, "admin", "manager") %}
+  <h3>Brownberries contact number</h3>
+  <p class="muted">Guests can call this number from partner QR menus and order confirmations.</p>
+  <form method="post" action="{{ url_for('cafe.update_contact_settings') }}" class="grid grid-4">
+    <input type="hidden" name="csrf" value="{{ contact_csrf }}">
+    <label>Phone (+91)<input type="tel" name="contact_phone" required value="{{ contact_phone }}"></label>
+    <button type="submit">Save contact number</button>
+  </form>
+  {% endif %}
   <h3>Menu Serving Hours</h3>
   <p class="muted">Serving windows use Indian Standard Time. Breakfast-only items follow Breakfast Hours; items tagged Breakfast plus another category follow both windows; all other items follow Regular Hours. Timing applies to ordering and Item Availability, but not to menu browsing.</p>
   <form method="post" action="{{ url_for('cafe.update_menu_serving_hours') }}" class="grid grid-4">

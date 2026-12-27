@@ -102,6 +102,13 @@ class PartnerTests(unittest.TestCase):
                 lid, slug = loc.id, loc.slug
             self.assertEqual(admin.get(f'{url}/qr/{lid}').mimetype, 'image/png')
             self.assertIn('Room 201',guest.get('/table?slug='+slug).text)
+            self.assertIn('tel:+919236056450', guest.get('/table?slug='+slug).text)
+            self.assertIn('9236056450', admin.get('/cafe/').text)
+            with admin.session_transaction() as s:
+                csrf = s['contact_csrf']
+            for phone in ('+91 98765 43210', 'invalid'):
+                admin.post('/cafe/contact-settings', data=dict(csrf=csrf, contact_phone=phone))
+                self.assertEqual(guest.get('/table?slug='+slug).text.count('tel:+919876543210'), 2)
             with guest.session_transaction() as s:
                 token = s['partner_cart'][0]
             cart = dict(slug=slug, guest='Visitor', mobile='9999999999', partner_key=token, partner_coupon='primary', quoted_paise='23300',
@@ -116,6 +123,7 @@ class PartnerTests(unittest.TestCase):
                 cart['partner_key'] = s['partner_cart'][0]
             confirmation = guest.post('/cafe/table-order',data=cart,follow_redirects=True)
             self.assertIn('_Room 201',confirmation.text)
+            self.assertIn('tel:+919876543210', confirmation.text)
             self.assertEqual(guest.post('/cafe/table-order',data=cart).status_code,409)
             with app.app_context():
                 o = CafeOrder.query.one()
