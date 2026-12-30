@@ -1176,6 +1176,7 @@ def _menu_form_state_from_request():
             {
                 "size": (size_name or "").strip(),
                 "price": (size_price or "").strip(),
+                "nutrition": {k.removeprefix(f"nutrition_{idx}_"): form[k] for k in form if k.startswith(f"nutrition_{idx}_")},
             }
         )
         idx += 1
@@ -1194,7 +1195,7 @@ def _menu_form_state_from_request():
         "short_description": form.get("short_description", "").strip(),
         "description": form.get("description", "").strip(),
         "calories": form.get("calories", "").strip(),
-        **{key: form.get(key, "") for key in ("dietary_tags","protein_pct","carbs_pct","fat_pct")},
+        **{key: form.get(key, "") for key in ("dietary_tags","protein_pct","carbs_pct","fat_pct","protein_g","carbs_g","fat_g")},
         "price": form.get("price", "").strip(),
         "has_size_variants": True if form.get("has_size_variants") else False,
         "is_brownberries_special": True if form.get("is_brownberries_special") else False,
@@ -1998,6 +1999,38 @@ def _menu_destination(value):
 
 
 def _menu_nutrition(item, form, prefix=""):
+    marker = prefix + "size_name_"
+    if _menu_form_has(form, "has_size_variants", prefix) and any(k.startswith(prefix+"nutrition_") for k in form):
+        profiles = {}
+        seen = set()
+        for field in form:
+            if not field.startswith(marker) or not field[len(marker):].isdigit():
+                continue
+            size = form[field].strip().casefold()
+            if not size:
+                continue
+            if size in seen:
+                return "Give each serving size a unique name."
+            seen.add(size)
+            profile = {}
+            for key in ("calories","protein_g","carbs_g","fat_g","protein_pct","carbs_pct","fat_pct"):
+                raw = _menu_form_value(form, "nutrition_"+field[len(marker):]+"_"+key, prefix)
+                if not raw:
+                    continue
+                if not re.fullmatch(r"[0-9]{1,5}(?:[.][0-9]{1,2})?", raw) or (key.endswith("_pct") and float(raw)>100):
+                    return "Check serving nutrition. Use positive values or zero and percentages up to 100."
+                profile[key] = float(raw)
+            if profile:
+                profiles[size] = profile
+        item.variant_nutrition = profiles or None
+    elif not _menu_form_has(form, "has_size_variants", prefix):
+        item.variant_nutrition = None
+    for key in ("protein_g", "carbs_g", "fat_g"):
+        if _menu_form_has(form, key, prefix):
+            raw = _menu_form_value(form, key, prefix)
+            if raw and not re.fullmatch(r"[0-9]{1,5}(?:[.][0-9]{1,2})?", raw):
+                return "Enter non-negative grams per serving with up to two decimal places."
+            setattr(item, key, float(raw) if raw else None)
     if _menu_form_has(form, "dietary_tags", prefix):
         tags = _menu_form_value(form, "dietary_tags", prefix)
         if len(tags) > 200:
@@ -9584,13 +9617,29 @@ def inventory():
     )
 
 
+def _dashboard_report(export=False):
+    from . import stat_reports
+    section = request.args.get("section", "overview")
+    if section not in stat_reports.SECTIONS:
+        section = "overview"
+    selected = request.args.get("item_id", type=int) if section == "items" else None
+    if selected is not None:
+        MenuItem.query.get_or_404(selected)
+    payload = _build_stats_payload(_parse_stats_filters(request.args), section=section, export=export,
+                                   selected=selected)
+    return payload, payload["section_report"]
+
+
 @bp.route("/stats")
 @roles_required("admin", "manager")
 def stats():
-    payload = _build_stats_payload(_parse_stats_filters(request.args))
+    from .stat_reports import SECTIONS
+    payload, report = _dashboard_report()
     category_options = _stats_category_options()
     return render_template(
         "cafe/stats.html",
+        sections=SECTIONS, report=report, section=report["section"],
+        item_choices=MenuItem.query.filter_by(is_deleted=False).order_by(MenuItem.name).all() if report["section"]=="items" else [],
         stats_payload=payload,
         filters=payload["filters"],
         category_options=category_options,
@@ -9601,8 +9650,24 @@ def stats():
 @bp.route("/stats/export")
 @roles_required("admin", "manager")
 def export_stats():
-    payload = _build_stats_payload(_parse_stats_filters(request.args), use_cache=False)
+    from . import stat_reports
+    is_pdf = request.args.get("format") == "pdf"
+    payload, report = _dashboard_report(export=True)
     filters = payload["filters"]
+    start, end = stat_reports.dates(payload)
+    filename = f"cafe_{report['section']}_{start}_{end}"
+    if is_pdf:
+        return Response(stat_reports.pdf(report, payload), mimetype="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="{filename}.pdf"'})
+    if report["section"] != "overview":
+        subset = Workbook()
+        subset.remove(subset.active)
+        stat_reports.excel(subset, report, payload)
+        from io import BytesIO
+        stream = BytesIO()
+        subset.save(stream)
+        return Response(stream.getvalue(), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="{filename}.xlsx"'})
     wb = Workbook()
     ws = wb.active
     ws.title = "Orders"
@@ -9690,6 +9755,7 @@ def export_stats():
     ws5.append(["Staff Member", "Assigned Dishes", "Mapped Recipes", "Quantity Sold", "Paid Sales", "Contribution %"])
     for row in payload["item_analytics"]["responsibility"]:
         ws5.append([row["name"], row["assigned_dishes"], row["recipe_mapped_dishes"], row["sold_qty"], row["sales"], row["contribution_pct"]])
+    stat_reports.excel(wb, report, payload)
     from io import BytesIO
 
     output = BytesIO()
@@ -9698,7 +9764,7 @@ def export_stats():
     return Response(
         output.getvalue(),
         headers={
-            "Content-Disposition": f'attachment; filename="cafe_stats_{filters["preset"]}.xlsx"',
+            "Content-Disposition": f'attachment; filename="{filename}.xlsx"',
             "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         },
     )
@@ -10415,7 +10481,7 @@ def _bucket_label(dt: datetime, granularity: str):
     return dt.strftime("%d %b")
 
 
-def _build_stats_payload(filters, use_cache=True):
+def _build_stats_payload(filters, use_cache=True, section=None, export=False, selected=None):
     start_dt, end_dt, period_label, granularity = _resolve_period_from_filters(filters)
     query_start_dt = _utc_naive_from_ist(start_dt)
     query_end_dt = _utc_naive_from_ist(end_dt)
@@ -10431,7 +10497,8 @@ def _build_stats_payload(filters, use_cache=True):
         filters["category"].strip().lower(),
     )
     now_ts = datetime.utcnow().timestamp()
-    if use_cache:
+    cache_key += (section,)
+    if use_cache and not export and section != "items":
         existing = _STATS_CACHE.get(cache_key)
         if existing and (now_ts - existing["ts"] < _STATS_CACHE_TTL_SECONDS):
             return existing["payload"]
@@ -11066,10 +11133,23 @@ def _build_stats_payload(filters, use_cache=True):
             "most_consumed": inventory_consumption_rows[:10],
             "trend": {"labels": revenue_trend_labels, "values": [0 for _ in revenue_trend_labels]},
         },
-        "orders": list(reversed(orders_payload))[:400],
+        "orders": list(reversed(orders_payload))[:None if export else 400],
         "generated_at": _format_ist(datetime.utcnow()),
     }
 
+    if section:
+        from .stat_reports import build
+        if section == "items" and selected is None:
+            active_ids = [r.id for r in MenuItem.query.with_entities(MenuItem.id).filter_by(is_deleted=False).order_by(MenuItem.name)]
+            active_set = set(active_ids)
+            selected = next((r["id"] for r in top_by_qty if r["id"] in active_set), next(iter(active_ids), None))
+        payload["section_report"] = build(section, filtered_orders, station_label_map,
+                                          _ticket_responsibility_summary, _ist_from_utc_naive, raw=export,
+                                          selected=selected)
+        if section == "overview":
+            payload["section_report"]["ranking"] = top_by_qty
+    if export or section=="items":
+        return payload
     _STATS_CACHE[cache_key] = {"ts": now_ts, "payload": payload}
     if len(_STATS_CACHE) > 250:
         for key in list(_STATS_CACHE.keys())[:80]:

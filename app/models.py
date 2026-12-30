@@ -195,6 +195,20 @@ class MenuItem(TimestampMixin, db.Model):
     protein_pct = db.Column(db.Float)
     carbs_pct = db.Column(db.Float)
     fat_pct = db.Column(db.Float)
+    protein_g = db.Column(db.Float)
+    carbs_g = db.Column(db.Float)
+    fat_g = db.Column(db.Float)
+    variant_nutrition = db.Column(db.JSON)
+
+    def serving_profile(self, size=None):
+        key = (size or "").strip().casefold()
+        profile = (self.variant_nutrition or {}).get(key) if key else None
+        if profile:
+            return profile
+        if key and self.variant_nutrition:
+            return {}
+        return {field: getattr(self, field) for field in (
+            "calories", "protein_g", "carbs_g", "fat_g", "protein_pct", "carbs_pct", "fat_pct")}
     name = db.Column(db.String(120), nullable=False)
     hindi_name = db.Column(db.String(120), nullable=True)
     image_url = db.Column(db.String(255), nullable=True)

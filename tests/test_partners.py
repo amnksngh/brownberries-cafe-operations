@@ -39,7 +39,8 @@ class PartnerTests(unittest.TestCase):
             admin, guest = app.test_client(), app.test_client()
             with app.app_context():
                 a = User(full_name='Admin', role='admin', active=True, email='adm@test', password_hash='x')
-                item = MenuItem(name='Partner dosa', price=220, category=MenuCategory(name='Partner food'),
+                item = MenuItem(name='Partner dosa', price=220, calories=250, protein_g=8.5, fat_g=0,
+                                category=MenuCategory(name='Partner food'),
                                 available=True, customer_visible=True, item_type='Veg', prep_station='kitchen')
                 db.session.add_all([a,item])
                 db.session.flush()
@@ -177,6 +178,39 @@ class PartnerTests(unittest.TestCase):
             self.assertEqual(admin.get(f"/cafe/receipt/{oid}?format=thermal").status_code,200)
             self.assertIn("Hill Inn", admin.get("/cafe/stats?orderType=partner").text)
             self.assertEqual(admin.get("/cafe/stats/export?orderType=partner").status_code, 200)
+            from io import BytesIO
+            from openpyxl import load_workbook
+            selection = f"?section=items&item_id={mid}&preset=this_month"
+            item_page = admin.get("/cafe/stats"+selection).text
+            self.assertIn("250 kcal", item_page)
+            self.assertIn("8.5 g", item_page)
+            self.assertIn("0.0 g", item_page)
+            self.assertIn("Sales by day", item_page)
+            self.assertIn("Responsibility distribution", item_page)
+            self.assertNotIn('id="top-sellers"', item_page)
+            overview = admin.get("/cafe/stats?preset=this_month").text
+            self.assertIn('id="top-sellers"',overview)
+            self.assertIn("Nutrition for all items sold",overview)
+            self.assertIn("250 kcal",overview)
+            self.assertNotIn("Responsibility distribution",overview)
+            self.assertNotIn("Bottom Performing",item_page)
+            selected_book = load_workbook(BytesIO(admin.get("/cafe/stats/export"+selection).data))
+            self.assertEqual(selected_book["Nutrition"]["D2"].value,250)
+            self.assertEqual(selected_book["Nutrition"]["E4"].value,0)
+            self.assertEqual(selected_book["Responsibility split"]["B2"].value,100)
+            self.assertEqual(admin.get("/cafe/stats/export"+selection+"&format=pdf").status_code,200)
+            for section in ("overview", "stations", "items", "people", "partners", "delivery"):
+                query = "?preset=this_month&section=" + section
+                page = admin.get("/cafe/stats"+query)
+                self.assertEqual(page.status_code, 200)
+                self.assertIn('aria-current="page"', page.text)
+                download = admin.get("/cafe/stats/export"+query)
+                book = load_workbook(BytesIO(download.data))
+                self.assertEqual(book["Raw lines"].max_row, 1 if section=="delivery" else 2)
+                if section!="delivery":
+                    self.assertEqual(book["Raw lines"]["L2"].value, 233)
+                pdf = admin.get("/cafe/stats/export"+query+"&format=pdf")
+                self.assertTrue(pdf.data.startswith(b"%PDF-"))
             for _ in range(2):
                 admin.post(url,data=dict(csrf='csrf',action='payout',order=oid,id=pid,reference='UPI test'))
             deletion = dict(base, action='delete_qr', loc=lid)

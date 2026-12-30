@@ -1,4 +1,11 @@
-<label>Tags <input name="dietary_tags" maxlength="200" value="{{ profile.dietary_tags or '' }}" placeholder="Sugar-free, Protein rich"></label>
-{% for field, label in [('protein_pct','Protein'), ('carbs_pct','Carbs'), ('fat_pct','Fat')] %}
-<label>{{ label }} % <input type="number" min="0" max="100" step="0.01" name="{{ field }}" value="{{ profile[field] if profile[field] is defined and profile[field] is not none else '' }}"></label>
+<details><summary>Standard serving</summary>
+<label>Calories (kcal)<input name="calories" type="number" min="0" value="{{ profile.calories if profile.calories is not none else '' }}"></label>
+{% for nutrient in ['protein','carbs','fat'] %}
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+{% for suffix,unit in [('g','g'),('pct','%')] %}
+{% set field=nutrient ~ '_' ~ suffix %}
+<label>{{ nutrient|title }} ({{ unit }})<input type="number" min="0" max="{{ 100 if suffix=='pct' else 99999.99 }}" step="0.01" name="{{ field }}" value="{{ profile[field] if profile[field] is defined and profile[field] is not none else '' }}"></label>
 {% endfor %}
+</div>
+{% endfor %}
+</details>

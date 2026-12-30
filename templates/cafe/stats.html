@@ -1,18 +1,59 @@
 {% extends "base.html" %}
 {% block content %}
+<style>
+.report-shell{display:grid;grid-template-columns:194px minmax(0,1fr);gap:20px;align-items:start}
+.report-nav{display:grid;gap:5px;position:sticky;top:12px;padding:12px;background:#f5eee6;border:1px solid #dfd5c9;border-radius:16px}
+.report-nav a{color:#503629;padding:13px 10px;text-decoration:none;border-radius:9px;font-weight:600}
+.report-nav a:hover{background:white}.report-nav a[aria-current]{background:#174d40;color:white}
+.report-main,.report-nav,.report-main .grid>*{min-width:0}
+.report-main .stats-filter-grid,.report-main .stats-kpi-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}
+.report-main .table-wrap{overflow:auto}.report-main .stats-export-actions{display:flex;gap:6px;flex-wrap:wrap}
+.report-main .split-head{flex-wrap:wrap}.report-main .stats-filter-grid select{max-width:100%}
+.rank-rail{display:block;height:7px;background:#e8eeeb;min-width:90px;border-radius:6px;margin-top:5px}
+.rank-rail i{display:block;background:#227461;border-radius:6px;height:100%}
+.report-main summary{cursor:pointer;color:#185c48;font-weight:600}
+.report-main .button-link{display:inline-flex;align-items:center;padding:8px 12px;border-radius:8px;font-weight:600}
+.report-main .stats-export-actions{margin:8px 0}
+.report-main .stats-export-actions a{background:#174d40;color:white}
+.report-main .stats-hero form{margin-top:12px}
+.report-main .kpi-card{min-height:auto}
+.report-main td{padding-block:12px}
+.report-main table{font-variant-numeric:tabular-nums}
+@media(max-width:600px){.report-main .stats-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.report-main .kpi-card:first-child{grid-column:1/-1}.report-main .kpi-card p{font-size:1.1rem;overflow-wrap:anywhere}}
+.report-main details p{display:flex;justify-content:space-between;gap:12px;white-space:normal}
+@media(max-width:850px){.report-shell{grid-template-columns:minmax(0,1fr);gap:8px}.report-nav{position:static;display:flex;overflow:auto;white-space:nowrap;padding:5px}}
+@media print{.report-nav,.stats-export-actions,.stats-filter-grid{display:none!important}.report-shell{display:block}}
+</style>
+<div class="report-shell">
+<nav class="report-nav" aria-label="Statistics sections">
+{% for key,label in sections.items() %}
+<a href="{{ url_for('cafe.stats',section=key,**filters) }}" {% if section==key %}aria-current="page"{% endif %}>{{ label }}</a>
+{% endfor %}
+</nav>
+<div class="report-main">
 <section class="panel stats-hero">
   <div class="split-head">
     <div>
-      <h2>Statistics Dashboard</h2>
+      <small>Statistics Dashboard</small>
+      <h2>{{ report.title }}</h2>
       <p class="muted">Period: {{ stats_payload.period.label }} | Updated: {{ stats_payload.generated_at }} IST</p>
     </div>
     <div class="stats-export-actions">
-      <a class="button-link" href="{{ url_for('cafe.export_stats', preset=filters.preset, startDate=filters.startDate, endDate=filters.endDate, salesSource=filters.salesSource, orderType=filters.orderType, category=filters.category) }}">Export Excel</a>
-      <button type="button" id="stats-export-pdf">Export PDF</button>
+      <a class="button-link" href="{{ url_for('cafe.export_stats', section=section,item_id=report.get('selected'), **filters) }}">Raw Excel</a>
+      <a class="button-link" href="{{ url_for('cafe.export_stats',section=section,item_id=report.get('selected'),format='pdf',**filters) }}">Download PDF</a>
       <button type="button" id="stats-print-btn">Print Report</button>
     </div>
   </div>
   <form method="get" class="grid stats-filter-grid">
+    <input type="hidden" name="section" value="{{ section }}">
+    {% if section=='items' %}
+    <label style="grid-column:1/-1">Menu item
+      <select name="item_id" onchange="this.form.requestSubmit()">
+        {% if not item_choices %}<option value="">No menu items</option>{% endif %}
+        {% for item in item_choices %}<option value="{{ item.id }}" {{ 'selected' if item.id==report.selected }}>{{ item.name }} · #{{ item.id }}{{ ' (archived)' if item.is_deleted }}</option>{% endfor %}
+      </select>
+    </label>
+    {% endif %}
     <label>Date Range
       <select name="preset" id="stats-preset">
         <option value="today" {% if filters.preset == "today" %}selected{% endif %}>Today</option>
@@ -61,12 +102,56 @@
     </label>
     <div class="stats-filter-actions">
       <button type="submit">Apply Filters</button>
-      <a class="button-link ghost" href="{{ url_for('cafe.stats') }}">Reset Filters</a>
+      <a class="button-link ghost" href="{{ url_for('cafe.stats',section=section) }}">Reset Filters</a>
     </div>
   </form>
 </section>
 
-{% if stats_payload.summary.payments is defined %}
+{% if section!='overview' %}
+{% if report.get('selected') %}
+<section class="panel"><div class="split-head"><h3>{{ report.item_name }}</h3>
+<a href="{{ url_for('cafe.stats',section='overview',_anchor='top-sellers',**filters) }}">Compare top sellers</a></div>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;overflow-wrap:anywhere">
+{% for key,value in report.metadata %}<div><small class="muted">{{ key }}</small><br>{{ value }}</div>{% endfor %}
+</div></section>
+{% endif %}
+<section class="stats-kpi-grid">
+{% for label,value in [('Sales','₹{:,.2f}'.format(report.sales)),('Settled orders',report.orders),('Weighted units' if section=='people' else 'Units sold',report.units|round(2))] %}
+<article class="metric kpi-card"><h3>{{ label }}</h3><p>{{ value }}</p></article>
+{% endfor %}
+</section>
+{% if section=='items' and report.selected %}
+{% include 'cafe/_stats_nutrition.html' %}
+<section class="panel">
+  <h3>Responsibility distribution</h3>
+  <p class="muted">Shares are weighted by units sold. Ticket assignments take priority, followed by the current approved plan or menu assignment. Historical estimates can change.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Assigned individual</th><th>Share</th><th>Weighted units</th><th>Allocated sales</th></tr></thead>
+    <tbody>{% for person,share,qty,amount in report.distribution %}
+    <tr><td>{{ person }}</td><td>{{ share }}%<span class="rank-rail"><i style="width:{{ share }}%"></i></span></td>
+    <td>{{ qty|round(2) }}</td><td>₹{{ "{:,.2f}".format(amount) }}</td></tr>
+    {% else %}<tr><td colspan="4">No sold units to distribute for these filters.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+{% if section!='items' %}
+<section class="panel">
+<h3>{{ report.title }} by sales</h3>
+{% if section=='people' %}<p>Units and sales are split by contribution. Ticket overrides take priority. Otherwise the current approved plan or menu assignment is used, so historical estimates can change.</p>
+{% elif section=='delivery' %}<p>Swiggy and Zomato appear when recorded. Other delivery orders without a platform label appear under Direct / unspecified. Partner QR orders are under Business partners.</p>
+{% endif %}
+<p class="muted">Sales include allocated charges and discounts. An order can appear in multiple rows. {% if section!='items' %}Select a name to see item quantities.{% endif %}</p>
+<div class="table-wrap"><table><thead><tr><th>{{ report.heading }}</th><th>Orders</th><th>Units</th><th>Sales</th><th>Share</th></tr></thead><tbody>
+{% for row in report.rows %}
+<tr><td>{% if section=='items' %}<a href="{{ url_for('cafe.stats',section='items',item_id=row.identity,**filters) }}">{{ row.name }}</a>{% else %}
+<details><summary>{{ row.name }}</summary>{% for name,qty in row.dishes %}<p>{{ name }} <b>{{ qty|round(2) }}</b></p>{% endfor %}</details>{% endif %}</td>
+<td>{{ row.count }}</td><td>{{ row.units|round(2) }}</td><td>₹{{ "{:,.2f}".format(row.sales) }}<span class="rank-rail"><i style="width:{{ 100*row.sales/report.peak }}%"></i></span></td>
+<td>{{ "%.1f"|format(100*row.sales/report.sales if report.sales else 0) }}%</td></tr>
+{% else %}<tr><td colspan="5">No settled sales match these filters.</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endif %}
+{% endif %}
+{% if section=='overview' and stats_payload.summary.payments is defined %}
 <section class="panel" aria-labelledby="stats-payments-heading">
   <h3 id="stats-payments-heading">Payments Collected</h3>
   <p class="muted">For the selected period and filters. Includes service charge and other billed charges; cash is net of change returned. QR payments are included in UPI.</p>
@@ -91,12 +176,13 @@
 </section>
 
 {% endif %}
-{% if stats_payload.summary.partners %}
+{% if section=='partners' and stats_payload.summary.partners %}
 <section class="panel"><h3>Partner deliveries by business</h3>
 <div style="overflow-x:auto"><table><thead><tr><th>Business</th><th>Settled orders</th><th>Sales incl. delivery</th><th>Guest discounts</th><th>Commission</th></tr></thead>
 <tbody>{% for row in stats_payload.summary.partners %}<tr><td>{{ row.name }}</td><td>{{ row.orders }}</td>
 {% for amount in [row.sales,row.discounts,row.commission] %}<td>₹{{ "%.2f"|format(amount) }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div></section>
 {% endif %}
+{% if section=='overview' %}
 <section class="stats-kpi-grid">
   <article class="metric kpi-card">
     <h3>Partner deliveries</h3>
@@ -232,9 +318,12 @@
   </div>
 </section>
 
-<section class="panel">
+<section class="panel" id="top-sellers">
   <div class="split-head">
-    <h3>Item Performance</h3>
+    <h3>Top sellers</h3>
+    <label>Show
+      <select id="top-item-limit"><option>10</option><option selected>15</option><option value="all">All sold items</option></select>
+    </label>
     <label>Sort Top Items By
       <select id="top-item-sort">
         <option value="qty">Quantity Sold</option>
@@ -244,7 +333,7 @@
   </div>
   <div class="stats-chart-grid">
     <article class="panel inner">
-      <h4>Top Selling Items</h4>
+      <h4>Select an item for its sales history and profile</h4>
       <div class="table-wrap">
         <table id="top-items-table">
           <thead>
@@ -280,6 +369,7 @@
   </div>
 </section>
 
+{% include 'cafe/_stats_nutrition.html' %}
 <section class="panel">
   <h3>Category Analytics</h3>
   <div class="stats-chart-grid">
@@ -315,6 +405,7 @@
   </div>
 </section>
 
+{% elif section=='stations' %}
 <section class="panel">
   <h3>Workstation Analytics</h3>
   <div class="stats-kv-grid">
@@ -342,6 +433,8 @@
   </article>
 </section>
 
+{% endif %}
+{% if section=='overview' %}
 <section class="panel">
   <h3>Inventory Consumption Insights</h3>
   <div class="table-wrap">
@@ -358,9 +451,10 @@
   </div>
 </section>
 
+{% elif section=='people' %}
 <section class="panel">
   <h3>Preparation Responsibility</h3>
-  <p class="muted">Assigned Chef and Barista responsibility, recipe coverage, sold quantity, and paid sales for this period.</p>
+  <p class="muted">Original menu assignments and recipe coverage. These figures use the full item price and a single assigned employee, before ticket overrides.</p>
   <div class="table-wrap">
     <table>
       <thead><tr><th>Staff Member</th><th>Assigned Dishes</th><th>Mapped Recipes</th><th>Quantity Sold</th><th>Paid Sales</th><th>Contribution</th></tr></thead>
@@ -373,6 +467,8 @@
   </div>
 </section>
 
+{% endif %}
+{% if section=='overview' %}
 <section class="panel">
   <h3>All Orders (Filtered)</h3>
   <div class="table-wrap">
@@ -400,10 +496,12 @@
   </div>
 </section>
 
+{% endif %}
+</div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.0/chart.umd.min.js"></script>
 <script>
   const statsPayload = {{ stats_payload|tojson }};
-  const topItemsSource = [...(statsPayload.item_analytics.top_items || [])];
+  const topItemsSource = statsPayload.section_report.ranking || [];
 
   const presetSel = document.getElementById("stats-preset");
   const customStartWrap = document.getElementById("custom-start-wrap");
@@ -415,7 +513,6 @@
   });
 
   document.getElementById("stats-print-btn")?.addEventListener("click", () => window.print());
-  document.getElementById("stats-export-pdf")?.addEventListener("click", () => window.print());
 
   const chartTextColor = "#4b3a2f";
   const gridColor = "rgba(79, 63, 50, 0.15)";
@@ -530,45 +627,30 @@
       if (sortBy === "revenue") return (b.revenue || 0) - (a.revenue || 0);
       return (b.qty || 0) - (a.qty || 0);
     });
-    topItemsBody.innerHTML = rows.slice(0, 25).map((x, idx) => `
-      <tr data-item-id="${x.id}">
-        <td>${idx + 1}</td>
-        <td><button type="button" class="link-btn show-item-trend" data-item-id="${x.id}">${x.name}</button></td>
-        <td>${x.category || "Other"}</td>
-        <td>${x.qty}</td>
-        <td>₹${Number(x.revenue || 0).toFixed(2)}</td>
-        <td>₹${Number(x.avg_price || 0).toFixed(2)}</td>
-        <td>${Number(x.contribution_pct || 0).toFixed(2)}%</td>
-      </tr>
-    `).join("") || '<tr><td colspan="7">No item data for selected filters.</td></tr>';
+    const limit = document.getElementById("top-item-limit").value;
+    topItemsBody.replaceChildren();
+    for (const [idx, x] of rows.slice(0, limit === "all" ? rows.length : Number(limit)).entries()) {
+      const row = topItemsBody.insertRow();
+      row.insertCell().textContent = idx+1;
+      const link = document.createElement("a");
+      const query = new URLSearchParams({...statsPayload.filters, section:"items", item_id:x.id});
+      link.href = {{ url_for('cafe.stats')|tojson }} + "?" + query;
+      link.textContent = x.name;
+      row.insertCell().append(link);
+      for (const value of [x.category || "Other", x.qty, "₹"+x.revenue.toFixed(2),
+                           "₹"+x.avg_price.toFixed(2), x.contribution_pct.toFixed(2)+"%"]) {
+        row.insertCell().textContent = value;
+      }
+    }
+    if (!rows.length) {
+      const cell = topItemsBody.insertRow().insertCell();
+      cell.colSpan = 7;
+      cell.textContent = "No item sales for these filters.";
+    }
   }
   renderTopItems("qty");
-  document.getElementById("top-item-sort")?.addEventListener("change", (e) => renderTopItems(e.target.value));
-
-  topItemsBody?.addEventListener("click", async (e) => {
-    const btn = e.target.closest(".show-item-trend");
-    if (!btn) return;
-    const itemId = btn.dataset.itemId;
-    if (!itemId) return;
-    const q = new URLSearchParams({
-      preset: statsPayload.filters.preset,
-      startDate: statsPayload.filters.startDate || "",
-      endDate: statsPayload.filters.endDate || "",
-      salesSource: statsPayload.filters.salesSource,
-      orderType: statsPayload.filters.orderType,
-      category: statsPayload.filters.category,
-      itemId,
-    });
-    const resp = await fetch(`/cafe/api/statistics/items?${q.toString()}`);
-    const data = await resp.json();
-    const trend = data?.item_trend;
-    if (!trend || !trend.labels) {
-      alert("Item trend unavailable.");
-      return;
-    }
-    const title = btn.textContent.trim();
-    const html = trend.labels.map((d, i) => `${d}: Qty ${trend.qty_values[i]} | ₹${Number(trend.revenue_values[i] || 0).toFixed(2)}`).join("\n");
-    alert(`Trend for ${title}\n\n${html || "No trend data for selected period."}`);
-  });
+  for (const control of document.querySelectorAll("#top-item-sort, #top-item-limit")) {
+    control.addEventListener("change", () => renderTopItems(document.getElementById("top-item-sort").value));
+  }
 </script>
 {% endblock %}

@@ -1443,6 +1443,9 @@
       if (!selectEl.value) return;
       const newPrice = Number(selectEl.selectedOptions[0]?.dataset?.price || 0);
       priceSpan.textContent = newPrice.toFixed(2);
+      card.querySelectorAll('[data-nutrition-index]').forEach(node => {
+        node.style.display = Number(node.dataset.nutritionIndex) === selectEl.selectedIndex ? '' : 'none';
+      });
     };
     selectEl.addEventListener("change", updateCardPrice);
     updateCardPrice();

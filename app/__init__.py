@@ -64,6 +64,7 @@ def _ensure_sqlite_schema_columns():
             "protein_pct": "FLOAT",
             "carbs_pct": "FLOAT",
             "fat_pct": "FLOAT",
+            "protein_g": "FLOAT", "carbs_g": "FLOAT", "fat_g": "FLOAT", "variant_nutrition": "JSON",
             "has_size_variants": "BOOLEAN NOT NULL DEFAULT 0",
             "size_pricing_json": "TEXT",
             "short_description": "TEXT",

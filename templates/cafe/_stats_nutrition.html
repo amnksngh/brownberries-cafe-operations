@@ -1,0 +1,33 @@
+{% if report.selected %}
+<section class="panel">
+  <h3>Sales by day</h3>
+  <p class="muted">Sales include the item's share of order charges and discounts.</p>
+  {% set peak = report.daily|map(attribute=2)|max or 1 %}
+  <div class="table-wrap" style="max-height:340px"><table>
+    <thead><tr><th>Day (IST)</th><th>Units sold</th><th>Sales</th></tr></thead>
+    <tbody>{% for day,qty,amount in report.daily %}
+      <tr><td>{{ day }}</td><td>{{ qty }}</td><td>₹{{ "{:,.2f}".format(amount) }}
+        <span class="rank-rail"><i style="width:{{ amount*100/peak }}%"></i></span></td></tr>
+    {% else %}<tr><td colspan="3">No sales for this selection.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+<section class="panel">
+  <h3>Nutrition for {{ report.item_name or 'all items sold' }}</h3>
+  <p class="muted">Totals use the current nutrition profile for each size sold. Missing amounts are excluded. A dash means no data.</p>
+  {% if report.variants %}
+  <div class="table-wrap"><table><thead><tr><th>Serving option</th><th>kcal</th><th>Protein</th><th>Carbs</th><th>Fat</th></tr></thead>
+    <tbody>{% for variant in report.variants %}<tr>{% for value in variant %}<td>{{ value }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table></div><small>* Grams not recorded</small>
+  {% endif %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Nutrient</th>{% if report.selected and not report.variants %}<th>Per serving</th>{% endif %}<th>Known total</th><th>Servings with data</th></tr></thead>
+    <tbody>{% for n in report.nutrition %}
+      <tr><td>{{ n.label }}</td>
+        {% if report.selected and not report.variants %}<td>{{ "{:,}".format(n.serving) ~ " " ~ n.unit if n.serving is not none else "—" }}</td>{% endif %}
+        <td><b>{{ "{:,}".format(n.total) ~ " " ~ n.unit if n.total is not none else "—" }}</b></td>
+        <td>{{ n.coverage }} / {{ report.units|int }}<span class="rank-rail"><i style="width:{{ n.coverage*100/(report.units or 1) }}%"></i></span></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <small>Enter calories and nutrients in Menu Management → Items → Size Info. Menu percentages are shown separately.</small>
+</section>

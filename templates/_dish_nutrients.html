@@ -1,6 +1,14 @@
-<div class="dish-nutrients">
-  {% if item.calories is not none %}<span>{{ item.calories }} kcal</span>{% endif %}
-  {% for label, val in [('Protein',item.protein_pct), ('Carbs',item.carbs_pct), ('Fat',item.fat_pct)] if val is not none %}
-  <span>{{ label }} {{ '%g'|format(val) }}%</span>
+{% for size in (sizes if item.has_size_variants and sizes else [none]) %}
+{% set profile = item.serving_profile(size.size if size else none) %}
+<div class="dish-nutrients" data-nutrition-index="{{ loop.index0 }}" aria-live="polite" {% if not loop.first %}style="display:none"{% endif %}>
+  {% if profile.get('calories') is not none %}<span>{{ '%g'|format(profile.calories) }} kcal</span>{% endif %}
+  {% for key in ['protein','carbs','fat'] %}
+    {% set grams=profile.get(key ~ '_g') %}{% set percent=profile.get(key ~ '_pct') %}
+    {% if grams is not none or percent is not none %}
+    <span>{{ key|title }} {{ '%g'|format(grams or 0) }}g{% if grams is none %}*{% endif %}{% if percent is not none %} ({{ '%g'|format(percent) }}%){% endif %}</span>
+    {% endif %}
   {% endfor %}
+  {% if (profile.get('protein_pct') is not none and profile.get('protein_g') is none) or (profile.get('carbs_pct') is not none and profile.get('carbs_g') is none) or (profile.get('fat_pct') is not none and profile.get('fat_g') is none) %}<small>* Grams not recorded</small>{% endif %}
+  {% if size and not profile %}<small>Nutrition unavailable for this option</small>{% endif %}
 </div>
+{% endfor %}
