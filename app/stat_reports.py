@@ -1,5 +1,8 @@
 """Section reports from the same settled lines and filters as the café dashboard."""
-from collections import defaultdict
+from collections import defaultdict, namedtuple
+from itertools import groupby
+from functools import wraps
+from threading import BoundedSemaphore
 import json
 from datetime import datetime, timedelta
 from io import BytesIO
@@ -11,6 +14,68 @@ SECTIONS = {
 }
 HEADINGS = dict(overview="Day (IST)", stations="Workstation", people="Assigned individual",
                 items="Menu item", partners="Business", delivery="Delivery channel")
+
+
+_report_slot = BoundedSemaphore(1)
+
+
+def limit_reports(view):
+    """Reserve the remaining web workers for cafe operations."""
+    @wraps(view)
+    def guarded(*args, **kwargs):
+        if not _report_slot.acquire(timeout=1):
+            return "Another statistics report is being prepared. Please retry shortly.", 429, {"Retry-After": "3"}
+        try:
+            return view(*args, **kwargs)
+        finally:
+            _report_slot.release()
+    return guarded
+
+
+_order_fields = """id paid_at created_at status daily_sequence display_code partner_data
+    payment_type payment_reference payment_breakdown_json settlement_group_id
+    total_amount packaging_charge delivery_charge gst_amount is_delivery delivery_customer_mobile""".split()
+_line_fields = """id menu_item_id quantity unit_price size_label is_parcel approval_status
+    responsibility_override_id responsibility_assignment_mode""".split()
+
+
+class SaleLine(namedtuple("SaleLine", _line_fields + ["menu_item"])):
+    __slots__ = ()
+
+    @property
+    def responsibility_override(self):
+        from .extensions import db
+        from .models import OperationalDailyOwnershipOverride
+        if self.responsibility_override_id:
+            return db.session.get(OperationalDailyOwnershipOverride, self.responsibility_override_id)
+
+
+def sales(start, end, menu):
+    """Read narrow rows in batches. Never join the menu image onto each sale."""
+    from .extensions import db
+    from .models import CafeOrder as Order, CafeOrderItem as Line, CafeTable
+    from .coupons import CouponRedemption
+
+    class Sale(namedtuple("Sale", _order_fields + ["table", "coupon_paise", "order_items"])):
+        __slots__ = ()
+        destination_label = Order.destination_label
+        partner_suffix = Order.partner_suffix
+
+    tables = {t.id: t for t in db.session.query(CafeTable.id, CafeTable.name, CafeTable.metadata_note)}
+    rows = (db.session.query(*(getattr(Order, key) for key in _order_fields),
+                             Order.table_id, CouponRedemption.amount_paise,
+                             *(getattr(Line, key) for key in _line_fields))
+            .select_from(Order).join(Line, Line.order_id == Order.id)
+            .outerjoin(CouponRedemption, CouponRedemption.order_id == Order.id)
+            .filter(Order.status == "paid", Order.paid_at >= start, Order.paid_at < end)
+            .order_by(Order.paid_at, Order.created_at, Order.id, Line.id).yield_per(256))
+    n = len(_order_fields)
+    for _, group in groupby(rows, key=lambda r: r[0]):
+        lines = []
+        for row in group:
+            fields = row[n+2:]
+            lines.append(SaleLine(*fields, menu.get(fields[1])))
+        yield Sale(*row[:n], tables.get(row[n]), row[n+1] or 0, lines)
 
 
 def channel(order):
@@ -219,8 +284,23 @@ def tables(report, payload):
             [r["label"], r["amount"]] for r in summary["payments"]["rows"]]
 
 
-def excel(wb, report, payload):
+def append_row(ws, values, header=False):
+    from openpyxl.cell import WriteOnlyCell
     from openpyxl.styles import PatternFill, Font
+    row = []
+    for value in values:
+        if header or isinstance(value, str) and value.startswith("="):
+            cell = WriteOnlyCell(ws, value=value)
+            cell.data_type = "s"
+            if header:
+                cell.fill = PatternFill("solid", fgColor="194D40")
+                cell.font = Font(color="FFFFFF", bold=True)
+            value = cell
+        row.append(value)
+    ws.append(row)
+
+
+def excel(wb, report, payload):
     from openpyxl.utils import get_column_letter
     sheets = list(tables(report, payload))
     sheets.append(("Raw lines", ["Order ID","Order","Settled IST",report["heading"],"Channel","Location",
@@ -230,25 +310,14 @@ def excel(wb, report, payload):
                   *[[k,v] for k,v in payload["filters"].items() if k in ("salesSource","orderType","category")]]))
     for idx, (title, headings, rows) in enumerate(sheets):
         ws = wb.create_sheet(title, idx)
-        ws.append(headings)
-        for row in rows:
-            ws.append(row)
         ws.freeze_panes = "B2"
-        ws.auto_filter.ref = ws.dimensions
-        for cell in ws[1]:
-            cell.fill = PatternFill("solid", fgColor="194D40")
-            cell.font = Font(color="FFFFFF", bold=True)
-        for i, col in enumerate(ws.columns, 1):
-            ws.column_dimensions[get_column_letter(i)].width = min(60,max(14,max(len(str(c.value)) for c in col)+3))
-            for cell in col:
-                if cell.data_type == "f":
-                    cell.data_type = "s"
-    for sheet in wb:
-        if sheet.title not in {s[0] for s in sheets}:
-            for row in sheet:
-                for cell in row:
-                    if cell.data_type=="f":
-                        cell.data_type="s"
+        for i, heading in enumerate(headings, 1):
+            width = max([len(heading)] + [len(str(row[i-1])) for row in rows[:100] if len(row) >= i])
+            ws.column_dimensions[get_column_letter(i)].width = min(60, max(14, width + 3))
+        append_row(ws, headings, header=True)
+        for row in rows:
+            append_row(ws, row)
+        ws.auto_filter.ref = f"A1:{get_column_letter(len(headings))}{len(rows)+1}"
     wb.active = 0
 
 

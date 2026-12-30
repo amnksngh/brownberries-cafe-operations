@@ -13,6 +13,7 @@ import qrcode
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from sqlalchemy.exc import IntegrityError
 from .coupons import DiscountCoupon, CouponRedemption, new_coupon, allocate_discount
+from .stat_reports import limit_reports
 from flask import Blueprint, Response, current_app, flash, g, has_request_context, jsonify, redirect, render_template, request, session, url_for
 from openpyxl import Workbook
 from sqlalchemy.orm import joinedload
@@ -9641,6 +9642,7 @@ def _dashboard_report(export=False):
 
 @bp.route("/stats")
 @roles_required("admin", "manager")
+@limit_reports
 def stats():
     from .stat_reports import SECTIONS
     payload, report = _dashboard_report()
@@ -9648,7 +9650,10 @@ def stats():
     return render_template(
         "cafe/stats.html",
         sections=SECTIONS, report=report, section=report["section"],
-        item_choices=MenuItem.query.filter_by(is_deleted=False).order_by(MenuItem.name).all() if report["section"]=="items" else [],
+        item_choices=MenuItem.query.with_entities(MenuItem.id, MenuItem.name, MenuItem.is_deleted)
+            .filter_by(is_deleted=False).order_by(MenuItem.name).all() if report["section"]=="items" else [],
+        chart_data={key: payload[key] for key in ("filters", "item_analytics", "category_analytics",
+                    "orders_analytics", "kitchen_vs_barista", "revenue")},
         stats_payload=payload,
         filters=payload["filters"],
         category_options=category_options,
@@ -9658,10 +9663,11 @@ def stats():
 
 @bp.route("/stats/export")
 @roles_required("admin", "manager")
+@limit_reports
 def export_stats():
     from . import stat_reports
     is_pdf = request.args.get("format") == "pdf"
-    payload, report = _dashboard_report(export=True)
+    payload, report = _dashboard_report(export=not is_pdf)
     filters = payload["filters"]
     start, end = stat_reports.dates(payload)
     filename = f"cafe_{report['section']}_{start}_{end}"
@@ -9669,18 +9675,16 @@ def export_stats():
         return Response(stat_reports.pdf(report, payload), mimetype="application/pdf",
                         headers={"Content-Disposition": f'attachment; filename="{filename}.pdf"'})
     if report["section"] != "overview":
-        subset = Workbook()
-        subset.remove(subset.active)
+        subset = Workbook(write_only=True)
         stat_reports.excel(subset, report, payload)
         from io import BytesIO
         stream = BytesIO()
         subset.save(stream)
         return Response(stream.getvalue(), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": f'attachment; filename="{filename}.xlsx"'})
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Orders"
-    ws.append(
+    wb = Workbook(write_only=True)
+    ws = wb.create_sheet("Orders")
+    stat_reports.append_row(ws,
         [
             "Order",
             "Table",
@@ -9696,7 +9700,7 @@ def export_stats():
         ]
     )
     for order in payload["orders"]:
-        ws.append(
+        stat_reports.append_row(ws,
             [
                 order["code"],
                 order["table"],
@@ -9712,9 +9716,9 @@ def export_stats():
             ]
         )
     ws2 = wb.create_sheet(title="Top Items")
-    ws2.append(["Rank", "Item", "Category", "Qty", "Revenue", "Avg Price", "Contribution %"])
+    stat_reports.append_row(ws2, ["Rank", "Item", "Category", "Qty", "Revenue", "Avg Price", "Contribution %"])
     for row in payload["item_analytics"]["top_items"]:
-        ws2.append(
+        stat_reports.append_row(ws2,
             [
                 row["rank"],
                 row["name"],
@@ -9726,44 +9730,43 @@ def export_stats():
             ]
         )
     ws3 = wb.create_sheet(title="Summary")
-    ws3.append(["Period", payload["period"]["label"]])
-    ws3.append(["Preset", filters["preset"]])
-    ws3.append(["Sales Source", filters["salesSource"]])
-    ws3.append(["Order Type", filters["orderType"]])
-    ws3.append(["Category", filters["category"]])
-    ws3.append([])
+    stat_reports.append_row(ws3, ["Period", payload["period"]["label"]])
+    stat_reports.append_row(ws3, ["Preset", filters["preset"]])
+    stat_reports.append_row(ws3, ["Sales Source", filters["salesSource"]])
+    stat_reports.append_row(ws3, ["Order Type", filters["orderType"]])
+    stat_reports.append_row(ws3, ["Category", filters["category"]])
+    stat_reports.append_row(ws3, [])
     kpi = payload["summary"]
-    ws3.append(["Total Sales", kpi["revenue"]["total_sales"]])
+    stat_reports.append_row(ws3, ["Total Sales", kpi["revenue"]["total_sales"]])
     partners_sheet = wb.create_sheet("Partner deliveries")
-    partners_sheet.append(["Business", "Orders", "Net sales", "Guest discounts", "Commission"])
+    stat_reports.append_row(partners_sheet, ["Business", "Orders", "Net sales", "Guest discounts", "Commission"])
     for business in kpi["partners"]:
-        partners_sheet.append([business[key] for key in ("name", "orders", "sales", "discounts", "commission")])
-        partners_sheet.cell(partners_sheet.max_row, 1).data_type = "s"
-    ws3.append(["Coupon Discounts", kpi["revenue"]["coupon_discounts"]])
+        stat_reports.append_row(partners_sheet, [business[key] for key in ("name", "orders", "sales", "discounts", "commission")])
+    stat_reports.append_row(ws3, ["Coupon Discounts", kpi["revenue"]["coupon_discounts"]])
     for key in ("partner_sales", "partner_count", "partner_discounts", "partner_commission"):
-        ws3.append([key.replace("_", " ").title(), kpi["revenue"][key]])
-    ws3.append(["Total Orders", kpi["revenue"]["total_orders"]])
-    ws3.append(["Average Order Value", kpi["revenue"]["average_order_value"]])
-    ws3.append(["Total Payments Collected", kpi["payments"]["total_collected"]])
+        stat_reports.append_row(ws3, [key.replace("_", " ").title(), kpi["revenue"][key]])
+    stat_reports.append_row(ws3, ["Total Orders", kpi["revenue"]["total_orders"]])
+    stat_reports.append_row(ws3, ["Average Order Value", kpi["revenue"]["average_order_value"]])
+    stat_reports.append_row(ws3, ["Total Payments Collected", kpi["payments"]["total_collected"]])
     for payment in kpi["payments"]["rows"]:
-        ws3.append([f'{payment["label"]} Payments', payment["amount"]])
-    ws3.append(["Payment basis", "Paid order totals including service charge; category/workstation filters are proportionally allocated."])
+        stat_reports.append_row(ws3, [f'{payment["label"]} Payments', payment["amount"]])
+    stat_reports.append_row(ws3, ["Payment basis", "Paid order totals including service charge; category/workstation filters are proportionally allocated."])
     for row in kpi["operations"]["workstation_rows"]:
-        ws3.append([f'{row["label"]} Sales', row["sales"]])
+        stat_reports.append_row(ws3, [f'{row["label"]} Sales', row["sales"]])
     ws4 = wb.create_sheet(title="Sales Patterns")
-    ws4.append(["Day of Week", "Revenue", "Orders"])
+    stat_reports.append_row(ws4, ["Day of Week", "Revenue", "Orders"])
     weekday_data = payload["orders_analytics"]["weekday_sales"]
     for label, revenue, orders_count in zip(weekday_data["labels"], weekday_data["revenue"], weekday_data["orders"]):
-        ws4.append([label, revenue, orders_count])
-    ws4.append([])
-    ws4.append(["Week of Month", "Revenue", "Orders"])
+        stat_reports.append_row(ws4, [label, revenue, orders_count])
+    stat_reports.append_row(ws4, [])
+    stat_reports.append_row(ws4, ["Week of Month", "Revenue", "Orders"])
     week_data = payload["orders_analytics"]["week_of_month_sales"]
     for label, revenue, orders_count in zip(week_data["labels"], week_data["revenue"], week_data["orders"]):
-        ws4.append([label, revenue, orders_count])
+        stat_reports.append_row(ws4, [label, revenue, orders_count])
     ws5 = wb.create_sheet(title="Responsibility")
-    ws5.append(["Staff Member", "Assigned Dishes", "Mapped Recipes", "Quantity Sold", "Paid Sales", "Contribution %"])
+    stat_reports.append_row(ws5, ["Staff Member", "Assigned Dishes", "Mapped Recipes", "Quantity Sold", "Paid Sales", "Contribution %"])
     for row in payload["item_analytics"]["responsibility"]:
-        ws5.append([row["name"], row["assigned_dishes"], row["recipe_mapped_dishes"], row["sold_qty"], row["sales"], row["contribution_pct"]])
+        stat_reports.append_row(ws5, [row["name"], row["assigned_dishes"], row["recipe_mapped_dishes"], row["sold_qty"], row["sales"], row["contribution_pct"]])
     stat_reports.excel(wb, report, payload)
     from io import BytesIO
 
@@ -10522,34 +10525,15 @@ def _build_stats_payload(filters, use_cache=True, section=None, export=False, se
     station_color_map = {row["slug"]: row["color"] for row in station_registry}
     station_slugs = [row["slug"] for row in station_registry]
 
-    orders = (
-        CafeOrder.query.options(
-            joinedload(CafeOrder.table),
-            joinedload(CafeOrder.coupon_redemption),
-            joinedload(CafeOrder.order_items).joinedload(CafeOrderItem.menu_item),
-        )
-        .filter(
-            CafeOrder.status == "paid",
-            CafeOrder.paid_at.is_not(None),
-            CafeOrder.paid_at >= query_start_dt,
-            CafeOrder.paid_at < query_end_dt,
-        )
-        .order_by(CafeOrder.paid_at.asc(), CafeOrder.created_at.asc())
-        .all()
-    )
-    prev_orders = (
-        CafeOrder.query.options(joinedload(CafeOrder.order_items).joinedload(CafeOrderItem.menu_item))
-        .filter(
-            CafeOrder.status == "paid",
-            CafeOrder.paid_at.is_not(None),
-            CafeOrder.paid_at >= prev_query_start,
-            CafeOrder.paid_at < prev_query_end,
-        )
-        .all()
-    )
+    from .stat_reports import sales
+    menu = {m.id: m for m in MenuItem.query.all()}
+    classifications = {m.id: (_station_slug_for_stats(m.prep_station),
+                               _menu_item_category_names_for_stats(m, category_map))
+                       for m in menu.values()}
+    orders = sales(query_start_dt, query_end_dt, menu)
+    prev_orders = sales(prev_query_start, prev_query_end, menu)
 
     def _filtered_rows(order_rows):
-        filtered = []
         for order in order_rows:
             approved_items = [oi for oi in order.order_items if (oi.approval_status or "pending") != "rejected" and oi.menu_item]
             if not approved_items:
@@ -10560,10 +10544,9 @@ def _build_stats_payload(filters, use_cache=True, section=None, export=False, se
             all_line_subtotal = round(sum(float(oi.unit_price or 0) * int(oi.quantity or 0) for oi in approved_items), 2)
             matched_items = []
             for oi in approved_items:
-                station_slug = _station_slug_for_stats(oi.menu_item.prep_station)
+                station_slug, categories = classifications[oi.menu_item_id]
                 if sales_source != "all" and station_slug != sales_source:
                     continue
-                categories = _menu_item_category_names_for_stats(oi.menu_item, category_map)
                 if selected_category != "all" and selected_category not in [c.lower() for c in categories]:
                     continue
                 matched_items.append((oi, categories, station_slug))
@@ -10574,16 +10557,14 @@ def _build_stats_payload(filters, use_cache=True, section=None, export=False, se
             ratio = (matched_subtotal / all_line_subtotal) if all_line_subtotal > 0 else 1.0
             if order.payment_type == 'Swiggy':
                 extra = order.total_amount - all_line_subtotal - float(order.gst_amount or 0)
-            redemption = order.coupon_redemption
-            discount = round(redemption.amount_paise * ratio) / 100 if redemption else 0
+            discount = round(order.coupon_paise * ratio) / 100
             partner = order.partner_data or {}
             guest_discount = round(partner.get("discount", 0) * ratio) / 100
             matched_total = max(0, round(matched_subtotal + (extra * ratio) - discount - guest_discount, 2))
-            filtered.append(
+            yield (
                 {
                     "order": order,
                     "order_type": otype,
-                    "approved_items": approved_items,
                     "matched_items": matched_items,
                     "matched_subtotal": matched_subtotal,
                     "matched_total": matched_total,
@@ -10593,19 +10574,16 @@ def _build_stats_payload(filters, use_cache=True, section=None, export=False, se
                     "ratio": ratio,
                 }
             )
-        return filtered
 
-    filtered_orders = _filtered_rows(orders)
-    filtered_prev_orders = _filtered_rows(prev_orders)
+    filtered_orders = list(_filtered_rows(orders))
 
     total_sales = round(sum(row["matched_total"] for row in filtered_orders), 2)
     total_orders = len(filtered_orders)
     avg_order_value = round(total_sales / total_orders, 2) if total_orders else 0.0
     highest_order = round(max((row["matched_total"] for row in filtered_orders), default=0), 2)
     lowest_order = round(min((row["matched_total"] for row in filtered_orders), default=0), 2)
-    prev_total_sales = round(sum(row["matched_total"] for row in filtered_prev_orders), 2)
-    prev_total_orders = len(filtered_prev_orders)
-    prev_avg = round(prev_total_sales / prev_total_orders, 2) if prev_total_orders else 0.0
+    prev_total_sales = 0.0
+    prev_total_orders = 0
 
     station_sales = {slug: 0.0 for slug in station_slugs}
     station_order_counts = {slug: 0 for slug in station_slugs}
@@ -10649,7 +10627,7 @@ def _build_stats_payload(filters, use_cache=True, section=None, export=False, se
         )
         row["assigned_dishes"] += 1
 
-    for row in filtered_orders:
+    for row_index, row in enumerate(filtered_orders):
         order = row["order"]
         revenue_dt = order.paid_at or order.created_at
         order_local_dt = _ist_from_utc_naive(revenue_dt)
@@ -10723,39 +10701,40 @@ def _build_stats_payload(filters, use_cache=True, section=None, export=False, se
                 station_order_counts[station] += 1
         mix_label = ", ".join(order_mix_parts) if order_mix_parts else "-"
 
-        line_subtotal = round(sum(float(oi.unit_price or 0) * int(oi.quantity or 0) for oi, _categories, _station_slug in row["matched_items"]), 2)
-        ratio = (line_subtotal / row["matched_subtotal"]) if row["matched_subtotal"] > 0 else 0
-        packaging_m = round(float(order.packaging_charge or 0) * row["ratio"], 2)
-        delivery_m = round(float(order.delivery_charge or 0) * row["ratio"], 2)
-        orders_payload.append(
-            {
-                "id": order.id,
-                "code": order.display_code or _format_internal_order_code(order),
-                "pickup_no": _format_pickup_number(order),
-                "table": order.destination_label,
-                "order_type": row["order_type"],
-                "order_type_label": _order_type_label(row["order_type"]),
-                "sales_source_mix": mix_label,
-                "status": order.status,
-                "payment_type": order.payment_type or "-",
-                "line_subtotal": line_subtotal,
-                "packaging_charge": packaging_m,
-                "delivery_charge": delivery_m,
-                "total_amount": row["matched_total"],
-                "created_at": _format_ist(order.created_at),
-                "settled_at": _format_ist(revenue_dt),
-                "items": [
-                    {
-                        "name": oi.menu_item.name,
-                        "qty": int(oi.quantity or 0),
-                        "unit_price": float(oi.unit_price or 0),
-                        "size_label": oi.size_label or "",
-                        "is_parcel": bool(oi.is_parcel),
-                    }
-                    for oi, _, _station_slug in row["matched_items"]
-                ],
-            }
-        )
+        if section in (None, "overview") and (export or row_index >= total_orders - 400):
+            line_subtotal = round(sum(float(oi.unit_price or 0) * int(oi.quantity or 0) for oi, _categories, _station_slug in row["matched_items"]), 2)
+            ratio = (line_subtotal / row["matched_subtotal"]) if row["matched_subtotal"] > 0 else 0
+            packaging_m = round(float(order.packaging_charge or 0) * row["ratio"], 2)
+            delivery_m = round(float(order.delivery_charge or 0) * row["ratio"], 2)
+            orders_payload.append(
+                {
+                    "id": order.id,
+                    "code": order.display_code or _format_internal_order_code(order),
+                    "pickup_no": _format_pickup_number(order),
+                    "table": order.destination_label,
+                    "order_type": row["order_type"],
+                    "order_type_label": _order_type_label(row["order_type"]),
+                    "sales_source_mix": mix_label,
+                    "status": order.status,
+                    "payment_type": order.payment_type or "-",
+                    "line_subtotal": line_subtotal,
+                    "packaging_charge": packaging_m,
+                    "delivery_charge": delivery_m,
+                    "total_amount": row["matched_total"],
+                    "created_at": _format_ist(order.created_at),
+                    "settled_at": _format_ist(revenue_dt),
+                    "items": [] if export else [
+                        {
+                            "name": oi.menu_item.name,
+                            "qty": int(oi.quantity or 0),
+                            "unit_price": float(oi.unit_price or 0),
+                            "size_label": oi.size_label or "",
+                            "is_parcel": bool(oi.is_parcel),
+                        }
+                        for oi, _, _station_slug in row["matched_items"]
+                    ],
+                }
+            )
 
         total_line_revenue_for_alloc = sum(order_station_mix.values())
         if total_line_revenue_for_alloc <= 0:
@@ -10772,7 +10751,9 @@ def _build_stats_payload(filters, use_cache=True, section=None, export=False, se
             )
 
     prev_station_sales = {slug: 0.0 for slug in station_slugs}
-    for row in filtered_prev_orders:
+    for row in _filtered_rows(prev_orders):
+        prev_total_sales += row["matched_total"]
+        prev_total_orders += 1
         order_station_mix = {slug: 0.0 for slug in station_slugs}
         for oi, _categories, station_slug in row["matched_items"]:
             order_station_mix[station_slug] = round(
@@ -10789,6 +10770,8 @@ def _build_stats_payload(filters, use_cache=True, section=None, export=False, se
                 2,
             )
 
+    prev_total_sales = round(prev_total_sales, 2)
+    prev_avg = round(prev_total_sales / prev_total_orders, 2) if prev_total_orders else 0.0
     recurring_mobile_set = set()
     if mobile_customers:
         prior_mobile_rows = (
@@ -11157,17 +11140,20 @@ def _build_stats_payload(filters, use_cache=True, section=None, export=False, se
                                           selected=selected)
         if section == "overview":
             payload["section_report"]["ranking"] = top_by_qty
-    if export or section=="items":
+    if export or not use_cache or section == "items":
         return payload
-    _STATS_CACHE[cache_key] = {"ts": now_ts, "payload": payload}
-    if len(_STATS_CACHE) > 250:
-        for key in list(_STATS_CACHE.keys())[:80]:
+    for key, entry in list(_STATS_CACHE.items()):
+        if now_ts - entry["ts"] >= _STATS_CACHE_TTL_SECONDS:
             _STATS_CACHE.pop(key, None)
+    _STATS_CACHE[cache_key] = {"ts": now_ts, "payload": payload}
+    while len(_STATS_CACHE) > 6:
+        _STATS_CACHE.pop(next(iter(_STATS_CACHE)), None)
     return payload
 
 
 @bp.route("/api/statistics/summary")
 @roles_required("admin", "manager")
+@limit_reports
 def api_stats_summary():
     payload = _build_stats_payload(_parse_stats_filters(request.args))
     return jsonify({"ok": True, "period": payload["period"], "filters": payload["filters"], "summary": payload["summary"]})
@@ -11175,6 +11161,7 @@ def api_stats_summary():
 
 @bp.route("/api/statistics/revenue")
 @roles_required("admin", "manager")
+@limit_reports
 def api_stats_revenue():
     payload = _build_stats_payload(_parse_stats_filters(request.args))
     return jsonify({"ok": True, "period": payload["period"], "filters": payload["filters"], "revenue": payload["revenue"]})
@@ -11182,6 +11169,7 @@ def api_stats_revenue():
 
 @bp.route("/api/statistics/orders")
 @roles_required("admin", "manager")
+@limit_reports
 def api_stats_orders():
     payload = _build_stats_payload(_parse_stats_filters(request.args))
     return jsonify({"ok": True, "period": payload["period"], "filters": payload["filters"], "orders_analytics": payload["orders_analytics"]})
@@ -11189,6 +11177,7 @@ def api_stats_orders():
 
 @bp.route("/api/statistics/items")
 @roles_required("admin", "manager")
+@limit_reports
 def api_stats_items():
     payload = _build_stats_payload(_parse_stats_filters(request.args))
     item_id = request.args.get("itemId", type=int)
@@ -11196,27 +11185,18 @@ def api_stats_items():
     if item_id:
         start_dt = datetime.fromisoformat(payload["period"]["start"])
         end_dt = datetime.fromisoformat(payload["period"]["end"])
-        rows = (
-            CafeOrder.query.options(joinedload(CafeOrder.order_items))
-            .filter(
-                CafeOrder.status == "paid",
-                CafeOrder.paid_at.is_not(None),
-                CafeOrder.paid_at >= start_dt,
-                CafeOrder.paid_at < end_dt,
-            )
-            .order_by(CafeOrder.paid_at.asc(), CafeOrder.created_at.asc())
-            .all()
-        )
+        rows = (db.session.query(CafeOrder.paid_at, CafeOrderItem.quantity, CafeOrderItem.unit_price)
+                .join(CafeOrderItem, CafeOrderItem.order_id == CafeOrder.id)
+                .filter(CafeOrder.status == "paid", CafeOrder.paid_at >= start_dt,
+                        CafeOrder.paid_at < end_dt, CafeOrderItem.menu_item_id == item_id,
+                        db.func.coalesce(CafeOrderItem.approval_status, "pending") != "rejected")
+                .order_by(CafeOrder.paid_at, CafeOrder.created_at).yield_per(256))
         daily = {}
-        for order in rows:
-            order_local_day = _format_ist(order.paid_at or order.created_at, "%Y-%m-%d")
-            for oi in order.order_items:
-                if oi.menu_item_id != item_id or (oi.approval_status or "pending") == "rejected":
-                    continue
-                key = order_local_day
-                d = daily.setdefault(key, {"qty": 0, "revenue": 0.0})
-                d["qty"] += int(oi.quantity or 0)
-                d["revenue"] = round(d["revenue"] + float(oi.unit_price or 0) * int(oi.quantity or 0), 2)
+        for paid_at, qty, price in rows:
+            key = _format_ist(paid_at, "%Y-%m-%d")
+            d = daily.setdefault(key, {"qty": 0, "revenue": 0.0})
+            d["qty"] += int(qty or 0)
+            d["revenue"] = round(d["revenue"] + float(price or 0) * int(qty or 0), 2)
         labels = sorted(daily.keys())
         trend = {
             "labels": labels,
@@ -11229,6 +11209,7 @@ def api_stats_items():
 
 @bp.route("/api/statistics/categories")
 @roles_required("admin", "manager")
+@limit_reports
 def api_stats_categories():
     payload = _build_stats_payload(_parse_stats_filters(request.args))
     return jsonify({"ok": True, "filters": payload["filters"], "category_analytics": payload["category_analytics"]})
@@ -11236,6 +11217,7 @@ def api_stats_categories():
 
 @bp.route("/api/statistics/kitchen-vs-barista")
 @roles_required("admin", "manager")
+@limit_reports
 def api_stats_kitchen_barista():
     payload = _build_stats_payload(_parse_stats_filters(request.args))
     return jsonify({"ok": True, "filters": payload["filters"], "kitchen_vs_barista": payload["kitchen_vs_barista"]})
@@ -11243,6 +11225,7 @@ def api_stats_kitchen_barista():
 
 @bp.route("/api/statistics/inventory-consumption")
 @roles_required("admin", "manager")
+@limit_reports
 def api_stats_inventory_consumption():
     payload = _build_stats_payload(_parse_stats_filters(request.args))
     return jsonify({"ok": True, "filters": payload["filters"], "inventory_consumption": payload["inventory_consumption"]})

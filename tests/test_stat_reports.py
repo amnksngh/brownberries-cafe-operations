@@ -6,6 +6,29 @@ from app.stat_reports import build
 
 
 class ReportChecks(unittest.TestCase):
+    def test_report_slot_released_after_failure(self):
+        from app.stat_reports import limit_reports
+        @limit_reports
+        def report(fail=False):
+            if fail:
+                raise ValueError()
+            return "ready"
+        with self.assertRaises(ValueError):
+            report(True)
+        self.assertEqual(report(), "ready")
+
+    def test_streamed_export_preserves_text_and_numbers(self):
+        from io import BytesIO
+        from openpyxl import Workbook, load_workbook
+        from app.stat_reports import append_row
+        wb = Workbook(write_only=True)
+        ws = wb.create_sheet("Orders")
+        append_row(ws, ["=1+1", 125.5])
+        out = BytesIO()
+        wb.save(out)
+        row = load_workbook(out).active[1]
+        self.assertEqual((row[0].data_type, row[0].value, row[1].value), ("s", "=1+1", 125.5))
+
     def test_variant_profiles(self):
         from app.cafe import _menu_nutrition
         from app.models import MenuItem

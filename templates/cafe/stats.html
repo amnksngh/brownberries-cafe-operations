@@ -500,8 +500,8 @@
 </div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.0/chart.umd.min.js"></script>
 <script>
-  const statsPayload = {{ stats_payload|tojson }};
-  const topItemsSource = statsPayload.section_report.ranking || [];
+  const statsPayload = {{ chart_data|tojson }};
+  const topItemsSource = {{ report.get('ranking', [])|tojson }};
 
   const presetSel = document.getElementById("stats-preset");
   const customStartWrap = document.getElementById("custom-start-wrap");
