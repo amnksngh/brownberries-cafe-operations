@@ -4550,6 +4550,10 @@ def discount_coupons():
         try:
             if action == "create":
                 db.session.add(new_coupon(request.form, g.current_user.id))
+            elif action == "edit":
+                coupon = DiscountCoupon.query.get_or_404(request.form.get("id", type=int))
+                changes = new_coupon(request.form, g.current_user.id)
+                coupon.code, coupon.kind, coupon.units = changes.code, changes.kind, changes.units
             elif action in ("enable", "disable"):
                 coupon = DiscountCoupon.query.get_or_404(request.form.get("id", type=int))
                 coupon.active = action == "enable"
@@ -4557,13 +4561,18 @@ def discount_coupons():
                 return Response("Unknown action", 400)
             db.session.commit()
             flash("Coupon saved.", "success")
+            return redirect(url_for("cafe.discount_coupons"))
         except ValueError as exc:
             flash(str(exc), "error")
         except IntegrityError:
             db.session.rollback()
             flash("That coupon code already exists.", "error")
+        if action == "edit":
+            return redirect(url_for("cafe.discount_coupons", edit=coupon.id))
         return redirect(url_for("cafe.discount_coupons"))
+    editing = DiscountCoupon.query.get_or_404(request.args.get("edit", type=int)) if "edit" in request.args else None
     return render_template("cafe/coupons.html", token=token,
+                           editing=editing,
                            coupons=DiscountCoupon.query.order_by(DiscountCoupon.code).all())
 
 
