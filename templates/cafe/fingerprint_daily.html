@@ -1,0 +1,38 @@
+{% extends 'base.html' %}{% block content %}
+<section class="panel">
+<h2>Fingerprint attendance <small>· Test</small></h2>
+<p>Separate from the attendance calendar, leave and payroll. All times are IST.</p>
+{% if manage %}<a class="button-link" href="{{ url_for('fingerprint.register') }}">Manage registrations</a>
+<a href="{{ url_for('cafe.staff',section='active_staff') }}">Staff Management</a>{% endif %}
+{% if g.fingerprint_notices %}<form action="{{ url_for('fingerprint.acknowledge') }}" method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button>Acknowledge warnings</button></form>{% endif %}
+<form method="get" style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:18px 0">
+<label>Register date<input type="date" name="day" value="{{ day }}" max="{{ today }}" required></label>
+<button>Show register</button><a href="?day={{ previous }}">Previous day</a><a href="?day={{ today }}">Today</a>
+</form>
+<p class="muted">Place your finger on the scanner when it says Ready. Check the displayed direction and lift your finger. Report missing or incorrect punches to a manager.</p>
+</section>
+<section class="panel" style="overflow:auto">
+<table><thead><tr><th>Employee</th><th>Check-in</th><th>Check-out</th><th>Status</th><th>History{% if manage %} &amp; correction{% endif %}</th></tr></thead>
+<tbody>{% for r in rows %}<tr>
+<td>{{ r.person.full_name }} · #{{ r.person.id }}</td>
+<td>{% for t in r.times[::2] %}{{ t }}<br>{% else %}—{% endfor %}</td>
+<td>{% for t in r.times[1::2] %}{{ t }}<br>{% else %}—{% endfor %}</td>
+<td>{% if r.warning %}<strong style="color:#a33b17">Check {{ r.warning }}</strong>{% elif not r.times %}No scans{% elif r.times|length % 2 %}Checked in{% else %}Checked out{% endif %}{% if r.edits %}<br>Corrected{% endif %}</td>
+<td><details style="min-width:155px"><summary>{{ 'Review / correct' if manage else 'View history' }}</summary>
+<p>Original scans · {% for e in r.scans %}{{ e.action|upper }} {{ e.at.strftime('%H:%M:%S') }} {% else %}None{% endfor %}</p>
+{% for edit in r.edits %}<p>{{ edit.at.strftime('%d %b %Y %H:%M') }} · By #{{ edit.actor }} · {{ edit.times|join(' / ') }}{% if manage %}<br>{{ edit.reason }}{% endif %}</p>{% endfor %}
+{% if manage %}<form method="post" action="{{ url_for('fingerprint.correct') }}">
+<input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="day" value="{{ day }}">
+<input type="hidden" name="user_id" value="{{ r.person.id }}"><input type="hidden" name="revision" value="{{ r.revision }}">
+<p>Enter the full day in order. Leave the final check-out blank only for an ongoing shift today. Saving sends a warning to the employee.</p>
+{% for i in range(0,(r.times|length)+2,2) %}<fieldset>
+<label>In<input type="time" name="time" step="1" value="{{ r.times[i]|default('') }}"></label>
+<label>Out<input type="time" name="time" step="1" value="{{ r.times[i+1]|default('') }}"></label></fieldset>{% endfor %}
+<label>Reason<input name="reason" required maxlength="250" placeholder="Missed check-in"></label>
+<button>Save correction &amp; notify</button></form>{% endif %}
+</details></td></tr>{% else %}<tr><td colspan="5">No registrations for this date.</td></tr>{% endfor %}</tbody></table>
+</section>
+{% if day==today %}<script>
+setInterval(()=>{if(!document.hidden && !document.querySelector('details[open],input:focus') && document.querySelector('input[name=day]').value==='{{ day }}') location.reload()},30000)
+</script>{% endif %}
+{% endblock %}

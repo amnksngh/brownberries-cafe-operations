@@ -11892,8 +11892,11 @@ def staff():
             person=next((p.user.full_name for p in active_profiles if p.user_id==half_entry.user_id),'Staff')
             shared_leave_map.setdefault(half_entry.day.isoformat(),[]).append(person+' ('+', '.join(off)+')')
 
+    from .fingerprint import Registration
     return render_template(
         "cafe/staff_admin.html",
+        fingerprint_dates=dict(db.session.query(Registration.user_id, Registration.enrolled).all())
+            if active_staff_section == 'active_staff' else {},
         discharge_map=discharge_map, staff_ops_csrf=staff_ops_token(), half_day_map=half_day_map,
         active_profiles=active_profiles,
         archived_profiles=archived_profiles,

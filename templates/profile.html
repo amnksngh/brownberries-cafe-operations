@@ -230,6 +230,7 @@
     {% endif %}
 
     {% if active_section == "attendance" %}
+    <a class="button-link" href="{{ url_for('fingerprint.daily') }}">My fingerprint register · Test</a>
     <section class="panel">
       <h3>Attendance</h3>
       <p class="muted">Use one tap only: check in when you arrive, check out when you leave. The system calculates late marks and attendance status automatically.</p>

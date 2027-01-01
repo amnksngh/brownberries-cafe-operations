@@ -89,6 +89,13 @@
       </div>
       {% endif %}
       {% endwith %}
+      {% if g.fingerprint_notices %}
+      <aside class="panel" role="alert">
+        <strong>Fingerprint attendance · Test</strong>
+        {% for notice in g.fingerprint_notices %}<p>{{ notice.message }}</p>{% endfor %}
+        <a href="{{ url_for('fingerprint.daily') }}">Review fingerprint register</a>
+      </aside>
+      {% endif %}
       {% block content %}{% endblock %}
     </main>
     <script>

@@ -633,6 +633,9 @@ def create_app(*, instance_path=None, initialize_legacy_leaves=True):
         from . import performance  # versioned scorecards and reviews; no payroll writes
         from . import leave_opening  # snapshot storage only; never captures on startup
         from . import staff_operations
+        from . import fingerprint
+        from . import fingerprint_register
+        app.register_blueprint(fingerprint.bp)
         from . import swiggy
         swiggy.register_preview(app)
         from . import kot_printing
@@ -676,6 +679,7 @@ def create_app(*, instance_path=None, initialize_legacy_leaves=True):
     app.register_blueprint(staff_operations_bp)
     app.before_request(apply_due_discharges)
     app.before_request(load_current_user)
+    app.before_request(fingerprint_register.staff_alerts)
     from .manual_payroll_integration import guard_legacy_attendance
     app.before_request(guard_legacy_attendance)
     @app.context_processor

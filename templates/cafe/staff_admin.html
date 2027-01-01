@@ -36,6 +36,7 @@
     {% endif %}
     <a href="{{ url_for('cafe.staff', section='attendance_calendar', attendance_user_id=attendance_user_id, attendance_month=attendance_month, attendance_year=attendance_year) }}" class="{% if active_staff_section == 'attendance_calendar' %}active{% endif %}">Attendance Calendar</a>
     <a href="{{ url_for('cafe.staff', section='attendance_entry', attendance_user_id=attendance_user_id, attendance_month=attendance_month, attendance_year=attendance_year) }}" class="{% if active_staff_section == 'attendance_entry' %}active{% endif %}">Attendance Entry</a>
+    <a href="{{ url_for('fingerprint.daily') }}">Fingerprint Attendance · Test</a>
     <a href="{{ url_for('cafe.staff', section='leave_requests') }}" class="{% if active_staff_section == 'leave_requests' %}active{% endif %}">Leave Requests</a>
     {% if not manual_payroll_active %}
     <a href="{{ url_for('cafe.staff', section='leave_settings') }}" class="{% if active_staff_section == 'leave_settings' %}active{% endif %}">Leave Settings</a>
@@ -81,6 +82,7 @@
     {% if active_staff_section == "active_staff" %}
     <section class="panel">
       <h3>Active Staff</h3>
+      <script defer src="{{ url_for('static',filename='js/fingerprint-status.js') }}" data-source="{{ url_for('fingerprint.registrations') }}"></script>
       <div class="staff-master-scroll"><table class="staff-master"><thead><tr><th>Name</th><th>Login ID</th><th>Roles</th><th>Joined</th><th>Shift</th><th>Salary</th><th>Manage</th></tr></thead><tbody>
         {% for s in active_profiles %}
         {% set is_cafe_admin = (s.user.email == "admin@brownberries.local") or (user_has_any_role(s.user, "admin") and s.user.full_name|lower == "cafe admin") %}
@@ -89,7 +91,7 @@
         {% set leaves = leave_summary.get(s.user_id, {"pending": 0, "approved": 0}) %}
         {% set balance = staff_leave_balances.get(s.user_id) %}
         {% set current_roles = s.user.assigned_roles() %}
-        <tr><td>{{ s.user.full_name }}</td><td>{{ s.user.email }}</td><td>{{ user_display_roles(s.user) }}</td><td>{{ s.joining_date or '—' }}</td><td>{{ s.shift_start_time.strftime('%H:%M') if s.shift_start_time else '09:00' }}–{{ s.shift_end_time.strftime('%H:%M') if s.shift_end_time else '18:00' }}</td><td>₹{{ '%.2f'|format(s.salary_amount or 0) }} / {{ s.salary_type or 'month' }}</td><td><details class="staff-table-editor"><summary>Edit / discharge</summary>
+        <tr><td>{{ s.user.full_name }}<br><a href="{{ url_for('fingerprint.register') }}#staff-{{ s.user_id }}">Fingerprint · <small data-fingerprint="{{ s.user_id }}">{{ '✓ Registered' if fingerprint_dates.get(s.user_id) else 'Not registered' }}</small></a></td><td>{{ s.user.email }}</td><td>{{ user_display_roles(s.user) }}</td><td>{{ s.joining_date or '—' }}</td><td>{{ s.shift_start_time.strftime('%H:%M') if s.shift_start_time else '09:00' }}–{{ s.shift_end_time.strftime('%H:%M') if s.shift_end_time else '18:00' }}</td><td>₹{{ '%.2f'|format(s.salary_amount or 0) }} / {{ s.salary_type or 'month' }}</td><td><details class="staff-table-editor"><summary>Edit / discharge</summary>
           <div class="staff-accordion-body">
             <div class="staff-detail-strip">
               <div><span>Joined</span><strong>{{ s.joining_date or "-" }}</strong></div>
@@ -324,7 +326,7 @@
     </section>
     {% endif %}
 
-    {% if active_staff_section == "attendance_entry" %}<section class="panel"><h3>Attendance Entry</h3><p>Select an employee and paint whole or half-days in the monthly register. Review your selection before saving.</p><a class="button-link" href="{{ url_for('staff_operations.attendance_grid',user_id=attendance_user_id) }}">Open monthly attendance entry</a><a class="button-link" href="{{ url_for('staff_operations.penalties') }}">Absence penalty review</a></section>{% endif %}
+    {% if active_staff_section == "attendance_entry" %}<section class="panel"><h3>Attendance Entry</h3><p>Select an employee and paint whole or half-days in the monthly register. Review your selection before saving.</p><a class="button-link" href="{{ url_for('staff_operations.attendance_grid',user_id=attendance_user_id) }}">Open monthly attendance entry</a><a class="button-link" href="{{ url_for('staff_operations.penalties') }}">Absence penalty review</a> <a class="button-link" href="{{ url_for('fingerprint.register') }}">Fingerprint register</a></section>{% endif %}
     {% if active_staff_section == "leave_requests" %}
     {% from 'cafe/staff_leave_table.html' import leave_table %}
     <section class="panel"><h3>Pending Leave Requests</h3>{{ leave_table(leave_requests|selectattr('status','equalto','pending')|list, not manual_payroll_active) }}</section>
