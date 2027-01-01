@@ -89,6 +89,11 @@ class FingerprintTests(base.unittest.TestCase):
             self.assertEqual(self.station('auto',key).json['action'],'in')
 
     def test_workflow(self):
+        # This scenario represents a single IST workday, even on evening deployments.
+        start = now().replace(hour=9, minute=0, second=0, microsecond=0)
+        clock = patch('app.fingerprint.now', return_value=start)
+        clock.start()
+        self.addCleanup(clock.stop)
         self.login(self.manager)
         self.assertEqual(self.issue().status_code,403)
         self.login(self.admin)
@@ -96,7 +101,7 @@ class FingerprintTests(base.unittest.TestCase):
         self.assertEqual(page.status_code,200)
         pin = re.search(r'<code[^>]*>([A-F0-9]{16})</code>',page.text)[1]
         self.assertEqual(self.station('identify', pin).json['uid'],self.staff)
-        with patch('app.fingerprint.now',return_value=now()+timedelta(minutes=11)):
+        with patch('app.fingerprint.now',return_value=start+timedelta(minutes=11)):
             self.assertEqual(self.station('enroll',pin).status_code,403)
         key = self.station('enroll',pin).json['key']
         status = self.client.get(self.path+'/registrations').json['staff'][str(self.staff)]
@@ -109,7 +114,7 @@ class FingerprintTests(base.unittest.TestCase):
         self.assertEqual(self.station('in',key).status_code,200)
         self.assertEqual(self.station('in',key).status_code,409)
         self.assertEqual(self.station('out',key).status_code,409)
-        with patch('app.fingerprint.now',return_value=now()+timedelta(hours=8)):
+        with patch('app.fingerprint.now',return_value=start+timedelta(hours=8)):
             self.assertEqual(self.station('out',key).status_code,200)
         grid=self.client.get('/cafe/staff/attendance-grid',query_string=dict(user_id=self.staff,month=now().strftime('%Y-%m')))
         self.assertNotIn('Fingerprint register · IST', grid.text)
