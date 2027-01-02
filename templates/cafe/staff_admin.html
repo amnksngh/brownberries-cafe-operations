@@ -50,7 +50,7 @@
     {% if active_staff_section == "add_new_staff" %}
     <section class="panel">
       <h3>Add New Staff</h3>
-      <form method="post" enctype="multipart/form-data" class="grid grid-4" id="staff-onboarding-form">
+      <form method="post" action="{{ url_for('cafe.staff', section='add_new_staff') }}" enctype="multipart/form-data" class="grid grid-4" id="staff-onboarding-form">
         <input type="hidden" name="action" value="create" /><input type="hidden" name="csrf_token" value="{{ staff_ops_csrf }}" />
         <label>Full Name<input name="full_name" required /></label>
         <label>Staff login ID<span class="staff-login-id"><input name="username" required maxlength="64" pattern="[A-Za-z0-9]+([.][A-Za-z0-9]+)*" placeholder="firstName.lastName or firstName123" autocomplete="off" /><span>@brownberriescafe.com</span></span></label>
@@ -75,7 +75,7 @@
         <label>Gender<input name="gender" /></label>
         <button type="submit">Add Staff Member</button>
       </form><div id="staff-created-result" hidden><p>Staff account created successfully.</p><button type="button" id="staff-email-credentials">Prepare email with login details</button><p>This opens your email application for review and sending. The password is available only while this page remains open.</p><a href="{{ url_for('cafe.staff',section='active_staff') }}">View Active Staff</a></div><p id="staff-create-message" role="status"></p>
-      <script src="{{ url_for('static',filename='js/staff_onboarding.js') }}" defer></script>
+      <script src="{{ url_for('static',filename='js/staff_onboarding.js',v=2) }}" defer></script>
     </section>
     {% endif %}
 
